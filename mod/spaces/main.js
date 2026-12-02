@@ -1217,7 +1217,8 @@ SpacesTodo.grouped = function todoGroupedWrap(t, collapsed) {
     ...this.todoLines(groups.unlinked, t, { kind: "unlinked", key: "unlinked", spaces: [] }),
   ];
 
-  // 「space 已不存在」放在列表末尾：它不该挤掉当前在用的 space。
+  // 「space 已不存在」紧随「未关联」之后、第一个 space 之前：它同样是「这些事
+  // 还没落到任何一个当前在用的 space 上」，和未关联一起放在顶部才看得见。
   const orphanHead = groups.orphans.open.length || groups.orphans.closed.length
     ? [
         h_flex()
@@ -1250,14 +1251,14 @@ SpacesTodo.grouped = function todoGroupedWrap(t, collapsed) {
   }
 
   // 上游用 this.activeAt 告诉 render()「活动 space 是第几个直接子元素」，
-  // 由它 scroll_to_item 滚进视野。这里在前面插了 errorLine + head 两段，
-  // 下标整体后移；不补偿就会滚到别的行（顶部待办越多偏得越远）。
+  // 由它 scroll_to_item 滚进视野。这里在前面插了 errorLine + head + orphanHead
+  // 三段，下标整体后移；不补偿就会滚到别的行（顶部待办越多偏得越远）。
   // 注意：上游每行一个元素，本包装的 space 行仍是一个元素（待办子行包在
   // 同一个 v_flex 里），所以只有前置插入需要补偿，行内追加不影响计数。
-  const pre = [...errorLine, ...head];
+  const pre = [...errorLine, ...head, ...orphanHead];
   if (this.activeAt >= 0) this.activeAt += pre.length;
 
-  return [...pre, ...items, ...orphanHead];
+  return [...pre, ...items];
 };
 
 /**

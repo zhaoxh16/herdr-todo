@@ -244,6 +244,101 @@ test("spaces-todo：绑定 agent 的事项也落进它 agent.space 的 space 组
   assert.deepEqual(g.unlinked.open, [], "关联了 agent 就不算未关联");
 });
 
+// 未关联与「space 已不存在」是同一类：都没落到当前在用的 space 上，该一起放在
+// 顶部。用户 2026-12-02 明确要求「space 已不存在的待办也显示在上面，放在未关联
+// 与第一个工作区之间」——孤儿组曾挂在列表末尾。这条真的跑一遍 grouped()，
+// 按返回给宿主的子元素顺序断言，而不是只看源码里谁在谁前面。
+//
+// 记录型替身：每个元素记住自己的 id 与 child/children 收到的元素，便于在包装了
+// 待办子行的外层 v_flex（本身没有 id）上找到第一个有 id 的后代。
+const ID_KIT = `
+const mk = () => {
+  const box = { id: null, kids: null };
+  const el = new Proxy(function () {}, {
+    get: (t, k) => {
+      if (k === "then") return undefined;
+      if (k === "__box") return box;
+      if (k === "id") return (v) => { box.id = v; return el; };
+      if (k === "child") return (v) => { (box.kids ??= []).push(v); return el; };
+      if (k === "children") return (v) => { box.kids = [...(v ?? [])]; return el; };
+      return el;
+    },
+    apply: () => el,
+  });
+  return el;
+};
+export class View { constructor() {} }
+export const div = () => mk(), svg = () => mk(), image = () => mk();`;
+
+const ID_BASE = `
+const mk = () => {
+  const box = { id: null, kids: null };
+  const el = new Proxy(function () {}, {
+    get: (t, k) => {
+      if (k === "then") return undefined;
+      if (k === "__box") return box;
+      if (k === "id") return (v) => { box.id = v; return el; };
+      if (k === "child") return (v) => { (box.kids ??= []).push(v); return el; };
+      if (k === "children") return (v) => { box.kids = [...(v ?? [])]; return el; };
+      return el;
+    },
+    apply: () => el,
+  });
+  return el;
+};
+export class InputState { static new(o) { return { value: () => o?.value ?? "", set_value() {}, focus() {}, on() { return true; } }; } }
+export const Input = { new: (st) => ({ state: st }) };
+export class TextareaState { static new(o) { return { value: () => o?.value ?? "", set_value() {}, focus() {}, on() { return true; } }; } }
+export const Textarea = { new: (st) => ({ state: st }) };
+export const v_flex = () => mk(), h_flex = () => mk();
+export const ScrollHandle = { new: () => ({ scroll_to_item() {}, track_scroll() {} }) };`;
+
+const firstId = (el) => {
+  if (!el || (typeof el !== "object" && typeof el !== "function")) return null;
+  const box = el.__box;
+  if (box?.id) return box.id;
+  for (const kid of box?.kids ?? []) {
+    const id = firstId(kid);
+    if (id) return id;
+  }
+  return null;
+};
+
+// grouped() 只读主题里的颜色名；这里给一份齐全的替身，避免某个状态色缺失时炸在无关处。
+const THEME = {
+  muted: "m", dim: "d", hover: "h", foreground: "f", border: "b", chrome: "c", raised: "r",
+  selected: "s", working: "w", accent: "a", done: "D", blocked: "B", unknown: "u",
+  ansi1: "1", ansi2: "2", ansi3: "3", ansi4: "4", ansi5: "5", ansi6: "6",
+};
+
+test("spaces-todo：space 已不存在排在未关联之后、第一个 space 之前", async () => {
+  const { mod, s } = await loadMod("spaces", { herdr: DROP_HERDR, gpk: ID_KIT, base: ID_BASE });
+  // init 用 spaces() 建立 this.shown，所以 space 列表要在建实例之前放好。
+  s.spaces = [
+    { id: "spA", name: "A" },
+    { id: "spB", name: "B" },
+  ];
+  const inst = spacesView(mod);
+  inst.todoState = {
+    items: [
+      { id: "u1", title: "u1", note: "", priority: "P2", status: "todo", spaces: [], created: 1, updated: 1, timeline: [] },
+      { id: "g1", title: "g1", note: "", priority: "P2", status: "todo", spaces: ["spGone"], created: 1, updated: 1, timeline: [] },
+    ],
+  };
+  const children = inst.grouped(THEME, false).map(firstId);
+  const at = (id) => children.indexOf(id);
+  assert.ok(at("todo-unlinked-head") >= 0, `顶部应有「未关联」分组，实际：${JSON.stringify(children)}`);
+  assert.ok(at("todo-orphan-head") >= 0, `应画出「space 已不存在」分组，实际：${JSON.stringify(children)}`);
+  assert.ok(
+    at("todo-unlinked-head") < at("todo-orphan-head"),
+    `「space 已不存在」应排在「未关联」之后，实际：${JSON.stringify(children)}`,
+  );
+  assert.ok(
+    at("todo-orphan-head") < at("space-row-spA"),
+    `「space 已不存在」应排在第一个 space 之前，实际：${JSON.stringify(children)}`,
+  );
+});
+
 // 现在 agent 待办也会画在 space 组里，而这些事项数据上的关联是 agent（spaces 为
 // 空数组）。拖动源若照抄组的 kind:"space"，拖到「未关联」会走 move --from <space>，
 // applyMove 对没有 space 关联的事项是空操作——用户看到「拖了没反应」。按下时写进

@@ -18,7 +18,7 @@
 
 待办直接长在左侧 Spaces 侧栏里，因为你本来就是按 space 组织工作的：每个 space 行下面
 就是它的待办。关联到多个 space 的事项会在每组各出现一次；没关联任何 space 的进最上面的
-「未关联」组；关联到已不存在 space 的归到列表末尾的「space 已不存在」，不会被悄悄丢掉。
+「未关联」组；关联到已不存在 space 的归到「未关联」之后、第一个 space 之前的「space 已不存在」，不会被悄悄丢掉。
 
 一条事项也可以**关联到某个 agent**（Herdr Agents 栏里跑着的那个）而不是 space。这时它
 **两处都显示**：Agents 栏挂在那个 agent 行下面，Spaces 侧栏按关联当时记下的 space 归到
@@ -129,6 +129,7 @@ herdr-app do layout.switch --name herdr-todo
 `spaces` mod 的克隆件，在原生 space 行之后追加待办行：
 
 - 顶部「未关联」组列出还没归到任何 space 的事
+- 紧随其后是「space 已不存在」组：关联的 space 都关掉了的事，在第一个 space 行之前
 - 每个 space 行下面缩进列出它的未关闭事项：状态字形 + 优先级 + 标题 + 相对时间
 - 关联 agent 的事项也列在这里（按关联当时记下的 space 归组），行尾带 `@ <agent 地址尾巴>`
   标记，说明它的 space 归属来自 agent；agent 还活着时，同一条事在 Agents 栏那个 agent
