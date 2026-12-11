@@ -19,3 +19,7 @@
 ### [2026-12-11 11:40] Result — 复核 PASS，最终状态全绿
 - **结论/动作**：原 reviewer 复核判 PASS，首轮阻塞项已消除、修复未引入新缺陷。按减法删掉虚拟列表 renderer 内的 `hover`（仓内唯一真实先例不挂、d.ts 未保证可用），消掉最后一条未决风险；同步修正测试注释与用例标题。最终 `npm test` 249/249、`install.sh` 后 5 个 mod `herdr-app check` 全 passed、八个安装件 `cmp` SAME。
 - **证据**：`.agent/todo-completed-page/plan.md`「验证」「步骤」；`mod/main.js` `completed-scroll` 与 `renderCompletedWindow`
+
+### [2026-12-11 11:45] Gate — Final Review 获批，已提交并推送
+- **结论/动作**：用户「批准，直接提交并push」；提交 `d67c2f6`（17 个文件，993 插入 / 254 删除）并推送 `origin/main`，工作区干净。任务关闭。
+- **证据**：`git show --stat d67c2f6`；`.agent/todo-completed-page/plan.md`「质量门禁」「当前状态」

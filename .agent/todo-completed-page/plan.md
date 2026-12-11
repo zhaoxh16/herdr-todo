@@ -10,10 +10,10 @@
 
 ## 当前状态
 
-- 状态：ready_for_final_review
-- 当前步骤：步骤 1–8 全部完成（独立评审 PASS，复核 PASS；消除 hover 未决风险后最终状态重跑全绿）
+- 状态：done
+- 当前步骤：Gate: Final Review 已获批准，已 commit 并 push（d67c2f6）
 - 当前在途：无
-- 下一步：呈 Gate: Final Review
+- 下一步：无
 
 ## 现状与目标
 
@@ -90,7 +90,7 @@
 ## 质量门禁
 
 - [x] Gate: Plan Approval — 用户「批准」（2026-12-11）。
-- [ ] Gate: Final Review — 批准最终结果、对照已签验证标准呈最终审查。
+- [x] Gate: Final Review — 用户「批准，直接提交并push」；已提交 d67c2f6 并推送 origin/main。
 - [x] Gate: Code Review — 理由：改动同时触及对外可见的 UI 契约（三形态 props 分流）与已有正确性守卫（归档/closed 口径、派生层数据结构），且落在长期维护的产品代码上；由 `tdsql-cr` 独立评审，证据并入 Final Review。
 
 ## 步骤
