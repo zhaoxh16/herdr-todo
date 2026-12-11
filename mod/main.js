@@ -1,13 +1,14 @@
-// herdr-todo 的两种窗口：一条待办的详情，以及快速记录。
+// herdr-todo 的三种窗口：一条待办的详情、快速记录、以及全库已完成的单独页面。
 //
-// 待办**列表**不在这里——它在左侧 Spaces 侧栏（mod/spaces/main.js），
+// 开放待办的**列表**不在这里——它在左侧 Spaces 侧栏（mod/spaces/main.js），
 // 由克隆的 spaces mod 渲染。这个 mod 只被侧栏按需打开：
 //   props { detail: "<id>" }  → 详情窗（可拖动），改完立刻可见于侧栏
 //   props { capture: true, space? } → 快速记录窗（dialog），回车创建
+//   props { completed: true } → 已完成页（window），打开才读账本、只画可见行
 //
 // 窗口都是新开实例、props 在创建时给定：同一 mod 已经开着时再次 openOverlay
-// 不会把新 props 送给已有实例（实测 update 不被调用），所以两者都用固定 key
-// 区分，侧栏每次点击都开新的一份。
+// 不会把新 props 送给已有实例（实测 update 不被调用），所以每种形态都用固定 key
+// 区分；已完成页同 key 再开会替换已开的那一份，不会叠出多个列表。
 //
 // 数据来自 ~/.local/share/herdr-todo/todos.json，与 CLI 共用；写入一律走 CLI
 // （见 store.js 顶部说明），因此侧栏与本窗看到的永远是同一份账本。
@@ -20,10 +21,12 @@ import {
   Input,
   TextareaState,
   Textarea,
+  v_virtual_list,
 } from "gpui-base";
-import { spaces, agents, theme, props, closeOverlay, checking, watchFolder } from "herdr";
+import { spaces, agents, theme, props, openOverlay, closeOverlay, checking, watchFolder } from "herdr";
 
 import { findItem, timelineOf, CLOSED_STATUSES, STATUSES, PRIORITIES } from "./core.js";
+import { deriveCompleted } from "./completed-view.js";
 import { read, command, dataDir } from "./store.js";
 
 // 标题长度上限。**必须与 src/rules.js 的 TITLE_MAX 一致**：规则层对超长标题会
@@ -133,10 +136,11 @@ export default class Todo extends View {
     // 视图自己的长期上下文：所有异步任务都挂在它下面（见 spawn）。
     this.cx = cx;
     this.overlayId = props()?.overlay ?? null;
-    // 有 detail 就是详情窗，其余一律是快速记录：
-    // ctrl-alt-n 走的是 mod.open，宿主只给 props().overlay，不带 capture 标记。
+    // 三种形态按 props 分流：completed 与 detail 都是 kind:"window"，capture 是
+    // dialog。ctrl-alt-n 走的是 mod.open，宿主只给 props().overlay，不带任何标记，
+    // 所以「其余」仍然落到快速记录。
     this.detailId = props()?.detail ?? null;
-    this.mode = this.detailId ? "detail" : "capture";
+    this.mode = props()?.completed ? "completed" : this.detailId ? "detail" : "capture";
 
     this.state = null;
     // 上一次写入失败的原因。写入成功即清空——它标记的是「这次写没成」，
@@ -163,8 +167,10 @@ export default class Todo extends View {
       this.draft.on("submit", () => this.createFromDraft());
       if (!checking()) this.draft.focus();
     } else {
-      // 详情窗是 kind:"window"：Esc 不会被宿主自动处理，得自己接。
+      // 详情窗与已完成页都是 kind:"window"：Esc 不会被宿主自动处理，得自己接。
       // 键盘只落在 track_focus 的元素上，所以窗口打开时主动拿一次焦点。
+      // 「打开才读」就落在这里：只有这两个形态的实例被创建时才 load()，
+      // 侧栏与快速记录窗都不为已完成页读账本。
       this.focusHandle = cx.focus_handle();
       this.load();
       // 账本是共享文件：CLI、另一个详情窗、侧栏的 ＋ 都可能改它。窗开着时不
@@ -360,7 +366,110 @@ export default class Todo extends View {
     // 序号每次渲染从头数：同一份状态下渲染出的按钮顺序是稳定的，id 也就稳定；
     // 若让计数器跨渲染累加，每次重绘 id 都变，元素身份不稳，悬停状态会丢。
     buttonSeq = 0;
-    return this.mode === "capture" ? this.renderCapture(cx) : this.renderDetailWindow(cx);
+    if (this.mode === "capture") return this.renderCapture(cx);
+    if (this.mode === "completed") return this.renderCompletedWindow(cx);
+    return this.renderDetailWindow(cx);
+  }
+
+  /**
+   * 全库已完成的单独页面。
+   *
+   * 按需加载有两层：这个实例只有点侧栏入口时才被创建（才 load() 账本），
+   * 且列表用 v_virtual_list 只让 render 画可见区间的行——已完成会随时间不断
+   * 累积，不能把它们一次性铺成一整棵元素树。
+   *
+   * 虚拟列表的行内禁止注册 handler（gpui-kit.d.ts:860），点击统一走列表的
+   * on_item_click，key 就是事项 id；打开的是既有详情窗，改状态/reopen 仍只有
+   * 那一条写路径。外框与 detailFrame 同口径（Esc 关窗、✕、track_focus）。
+   */
+  renderCompletedWindow() {
+    const t = theme();
+    const err = this.errorText();
+    const items = this.state ? deriveCompleted(this.state) : [];
+    const close = () => closeOverlay(this.overlayId);
+
+    let body;
+    if (!this.state && err) {
+      body = v_flex().p(12).gap(6)
+        .child(div().text_size(12).text_color(t.ansi1).child("数据读取失败"))
+        .child(div().text_size(11).text_color(t.muted).child(firstLine(err)));
+    } else if (!this.state) {
+      body = v_flex().p(12).child(div().text_size(12).text_color(t.muted).child("载入中…"));
+    } else if (!items.length) {
+      body = v_flex().p(12).child(div().text_size(12).text_color(t.muted).child("还没有已完成的事项"));
+    } else {
+      body = v_flex()
+        .id("completed-scroll")
+        .flex_1()
+        .min_h(0)
+        .p(8)
+        // window 形态被任何「未被阻止的按下」拖动（gpui-kit.d.ts:22653）。列表区
+        // 不拦按下，点一行会被当成拖窗口，on_item_click 收不到——与详情窗标题、
+        // 按钮为同一原因都加了 stop。表头仍可拖窗口。
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .child(
+          v_virtual_list(
+            "completed-rows",
+            items.length,
+            26,
+            (i) => String(items[i]?.id ?? i),
+            (range) => {
+              const out = [];
+              for (let i = range.start; i < range.end && i < items.length; i++) {
+                const it = items[i];
+                out.push(
+                  h_flex()
+                    .id(`completed-${it.id}`)
+                    .h(24)
+                    .w_full()
+                    .px(6)
+                    .gap(6)
+                    .items_center()
+                    .rounded(4)
+                    .child(div().w(10).flex_none().text_size(11).text_color(it.status === "done" ? t.done : t.dim).child(it.status === "done" ? "✓" : "✕"))
+                    .child(div().w(26).flex_none().text_size(9).text_color(t.dim).child(STATUS_LABEL[it.status] ?? ""))
+                    .child(div().w(18).flex_none().text_size(9).text_color(t.dim).child(it.priority ?? ""))
+                    .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(it.title ?? ""))
+                    .child(div().flex_none().text_size(9).text_color(t.dim).child(relTime(it.updated))),
+                );
+              }
+              return out;
+            },
+          ).on_item_click((key) => {
+            openOverlay({
+              mod: "herdr-todo",
+              kind: "window",
+              key: "herdr-todo-detail",
+              width: 420,
+              height: 520,
+              props: { detail: key },
+            });
+          }),
+        );
+    }
+
+    return v_flex()
+      .id("completed-root")
+      .size_full()
+      .bg(t.popover)
+      .rounded(10)
+      .track_focus(this.focusHandle)
+      .on_key_down((e) => {
+        if (e.key === "escape") close();
+      })
+      .child(
+        h_flex()
+          .px(12)
+          .pt(10)
+          .pb(8)
+          .gap(8)
+          .items_center()
+          .border_b(1)
+          .border_color(t.border)
+          .child(div().flex_1().min_w(0).text_size(13).font_semibold().text_color(t.foreground).child("已完成"))
+          .child(button("✕", t, false, close)),
+      )
+      .child(body);
   }
 
   renderCapture() {

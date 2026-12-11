@@ -39,12 +39,16 @@ mv "$DST.tmp" "$DST"
 # 否则侧栏 import "./store.js" 会解析失败。一并复制，避免手工漏拷。
 cp "$DST" "$SIDEBAR_DIR/core.js"
 cp "$ROOT/mod/store.js" "$SIDEBAR_DIR/store.js"
+# 「哪些算已完成 / 哪些进开放行」的口径在两个侧栏与已完成页之间必须同源。
+# 根目录那份由 herdr-todo mod 自己 import，两栏各持一份同目录副本（沙箱禁止跨目录）。
+cp "$ROOT/mod/completed-view.js" "$SIDEBAR_DIR/completed-view.js"
 
 # Agents 栏的那份：core/store 同源，todo-view 抄侧栏那份（两边算「该显示在哪」
 # 必须是同一套规则，测试守着不许分叉）。
 cp "$DST" "$AGENTS_DIR/core.js"
 cp "$ROOT/mod/store.js" "$AGENTS_DIR/store.js"
 cp "$SIDEBAR_DIR/todo-view.js" "$AGENTS_DIR/todo-view.js"
+cp "$ROOT/mod/completed-view.js" "$AGENTS_DIR/completed-view.js"
 
 # 拖拽契约同理：两个 mod 都要按同一套规则读「手上拿着哪条待办」，也要用同一套
 # 跟随标签。分叉的话会出现「侧栏画了标签、Agents 栏不认这次拖拽」这种半边坏。
@@ -59,4 +63,4 @@ mkdir -p "$TABS_DIR" "$MENU_DIR"
 cp "$ROOT/mod/codebuddy.js" "$TABS_DIR/codebuddy.js"
 cp "$ROOT/mod/codebuddy.js" "$MENU_DIR/codebuddy.js"
 
-echo "synced mod/core.js + mod/spaces/{core,store}.js + mod/agents/{core,store,todo-view}.js + mod/{tabs,menu}/codebuddy.js (sha256 $(echo "$HASH" | cut -c1-12)…)"
+echo "synced mod/core.js + mod/{spaces,agents}/{core,store,todo-view,completed-view}.js + mod/{tabs,menu}/codebuddy.js (sha256 $(echo "$HASH" | cut -c1-12)…)"

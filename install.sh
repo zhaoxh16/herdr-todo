@@ -49,9 +49,9 @@ backup() {
 # 留下布局已指向、目录却残缺的半装状态。
 # 每行：<安装目录名>|<仓库内源目录>|<文件，空格分隔>|<人话说明>
 MOD_MANIFEST='
-herdr-todo|.|main.js store.js core.js mod.json todo.svg|详情窗与快速记录窗
-spaces-todo|spaces|main.js mod.json store.js core.js todo-view.js todo-drag.js jsconfig.json|左侧侧栏里的待办行
-agents-todo|agents|main.js mod.json store.js core.js todo-view.js todo-drag.js jsconfig.json|Agents 栏里每个 agent 的待办行
+herdr-todo|.|main.js store.js core.js completed-view.js mod.json todo.svg|详情窗、快速记录窗与已完成页
+spaces-todo|spaces|main.js mod.json store.js core.js todo-view.js completed-view.js todo-drag.js jsconfig.json|左侧侧栏里的待办行
+agents-todo|agents|main.js mod.json store.js core.js todo-view.js completed-view.js todo-drag.js jsconfig.json|Agents 栏里每个 agent 的待办行
 tabs-todo|tabs|main.js mod.json codebuddy.js jsconfig.json|标签栏里的编辑器按钮
 menu-todo|menu|main.js mod.json codebuddy.js jsconfig.json|space 右键菜单
 '

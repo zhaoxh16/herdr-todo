@@ -72,6 +72,14 @@ test("Agents 栏副本与 mod/core.js / todo-view.js 一致（同源同哈希）
   const view = await fs.readFile(path.join(ROOT, "mod", "spaces", "todo-view.js"), "utf8");
   const agentsView = await fs.readFile(path.join(ROOT, "mod", "agents", "todo-view.js"), "utf8");
   assert.equal(agentsView, view, "mod/agents/todo-view.js 与 mod/spaces/todo-view.js 不一致：运行 sh scripts/sync-core.sh");
+
+  // completed-view.js 同理：「哪些算已完成 / 哪些进开放行」的口径在两个侧栏与
+  // 已完成页之间必须同源，分叉会出现「侧栏没目录了、页面却漏掉归档项」的半边坏。
+  const completed = await fs.readFile(path.join(ROOT, "mod", "completed-view.js"), "utf8");
+  for (const dir of ["spaces", "agents"]) {
+    const copy = await fs.readFile(path.join(ROOT, "mod", dir, "completed-view.js"), "utf8");
+    assert.equal(copy, completed, `mod/${dir}/completed-view.js 与 mod/completed-view.js 不一致：运行 sh scripts/sync-core.sh`);
+  }
 });
 
 // store.js 不参与哈希（它只依赖宿主），但沙箱禁止跨目录 import，侧栏必须有自己的
@@ -232,7 +240,7 @@ test("spaces-todo 对 menu-todo 的依赖既有安装保障也有运行时回退
 });
 
 test("侧栏 mod 的模块都能被 Node 解析（语法）", () => {
-  for (const f of ["main.js", "store.js", "core.js", "todo-view.js", "todo-drag.js"]) {
+  for (const f of ["main.js", "store.js", "core.js", "todo-view.js", "completed-view.js", "todo-drag.js"]) {
     const file = path.join(ROOT, "mod", "spaces", f);
     // node --check 对 ESM 也适用；它只解析不执行，不会碰宿主 API。
     const r = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
@@ -241,7 +249,7 @@ test("侧栏 mod 的模块都能被 Node 解析（语法）", () => {
 });
 
 test("Agents 栏 mod 的模块都能被 Node 解析（语法）", () => {
-  for (const f of ["main.js", "store.js", "core.js", "todo-view.js", "todo-drag.js"]) {
+  for (const f of ["main.js", "store.js", "core.js", "todo-view.js", "completed-view.js", "todo-drag.js"]) {
     const file = path.join(ROOT, "mod", "agents", f);
     const r = spawnSync(process.execPath, ["--check", file], { encoding: "utf8" });
     assert.equal(r.status, 0, `${f} 语法错误：${r.stderr}`);

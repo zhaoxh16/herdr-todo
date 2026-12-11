@@ -638,7 +638,7 @@ AgentsTodo.init = function todoInit(p, cx) {
   this.todoSync = null;
   // 在途标记：同一时间只跑一个 pull（两个 mod 各自持有一个，彼此独立）。
   this.todoSyncing = false;
-  this.todoExpanded = new Set();
+  // 已完成不在 Agents 栏展开：全库已完成由 Spaces 侧栏顶部的入口打开单独页面。
   // 正在被拖过来的待办（来自 shared）：用来高亮投放目标。
   // 侧栏写 shared 时每个 mod 都会收到重渲染，所以这里不必轮询。
   this.drag = readDrag();
@@ -792,8 +792,8 @@ AgentsTodo.todoRow = function todoRow(it, t, address, indent) {
  */
 AgentsTodo.todoCountFor = function todoCountFor(address, subs) {
   const by = this.todoByAgent();
-  let n = by.get(address)?.open.length ?? 0;
-  for (const s of subs ?? []) n += by.get(s.t.address)?.open.length ?? 0;
+  let n = by.get(address)?.length ?? 0;
+  for (const s of subs ?? []) n += by.get(s.t.address)?.length ?? 0;
   return n;
 };
 
@@ -810,35 +810,13 @@ AgentsTodo.todoFoldedHint = function todoFoldedHint(address, n, t, indent) {
     .child(div().text_size(10).text_color(t.dim).child(`… 还有 ${n} 条待办`));
 };
 
-/** 一个 agent 名下的待办行：开放项 + 可展开的「已完成 N」。没有则返回 []。 */
+/**
+ * 一个 agent 名下的开放待办行。已完成不在 Agents 栏展开：全库已完成由 Spaces 侧栏
+ * 顶部「已完成」入口打开的单独页面列出，Agents 栏不随完成量变长。
+ */
 AgentsTodo.todoLinesFor = function todoLinesFor(address, t, indent) {
-  const bucket = this.todoByAgent().get(address);
-  if (!bucket) return [];
-  if (!bucket.open.length && !bucket.closed.length) return [];
-  const out = bucket.open.map((it) => this.todoRow(it, t, address, indent));
-  if (bucket.closed.length) {
-    const key = `agent:${address}`;
-    const open = this.todoExpanded.has(key);
-    out.push(
-      h_flex()
-        .id(`atodo-done-${address}`)
-        .h(18)
-        .pl(indent + 12)
-        .pr(8)
-        .items_center()
-        .rounded(4)
-        .hover((s) => s.bg(t.hover))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => {
-          if (open) this.todoExpanded.delete(key);
-          else this.todoExpanded.add(key);
-          cx.notify();
-        })
-        .child(div().text_size(10).text_color(t.dim).child(`${open ? "▾" : "▸"} 已完成 ${bucket.closed.length}`)),
-    );
-    if (open) for (const it of bucket.closed) out.push(this.todoRow(it, t, address, indent + 12));
-  }
-  return out;
+  const items = this.todoByAgent().get(address);
+  return Array.isArray(items) ? items.map((it) => this.todoRow(it, t, address, indent)) : [];
 };
 
 // ---------- 包装 render ----------

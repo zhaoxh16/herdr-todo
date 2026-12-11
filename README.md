@@ -128,13 +128,15 @@ herdr-app do layout.switch --name herdr-todo
 待办**不是**右侧面板，不占 Files / Changes 那一列。它由 `spaces-todo` 渲染——App 自带
 `spaces` mod 的克隆件，在原生 space 行之后追加待办行：
 
-- 顶部「未关联」组列出还没归到任何 space 的事
+- 顶部「已完成」是一个与「未关联」同级的入口，**不显示数量**：点它打开单独页面，
+  列出全库所有已完成/已取消的事项（不管哪个 space、是否关联 agent、是否归档），
+  按最近更新排序。页面只在打开时才读账本，且只渲染滚动到视野里的行
+- 随后是「未关联」组，列出还没归到任何 space 的事
 - 紧随其后是「space 已不存在」组：关联的 space 都关掉了的事，在第一个 space 行之前
 - 每个 space 行下面缩进列出它的未关闭事项：状态字形 + 优先级 + 标题 + 相对时间
 - 关联 agent 的事项也列在这里（按关联当时记下的 space 归组），行尾带 `@ <agent 地址尾巴>`
   标记，说明它的 space 归属来自 agent；agent 还活着时，同一条事在 Agents 栏那个 agent
   行下也会出现一次（agent 关掉后 Agents 栏没有行，侧栏这里仍显示）
-- 该 space 有已完成/已取消的事项时，末尾一行「▸ 已完成 N」，点开才列出
 - 鼠标停在 space 行上，右侧出现 ＋，点它给这个 space 记一条
 - 侧栏拖窄到 160px 以下的图标条形态时，待办行不显示（塞不下）
 
@@ -154,8 +156,9 @@ herdr-app do layout.switch --name herdr-todo
 
 ### Agents 栏
 
-关联到 agent 的待办显示在 Agents 栏对应 agent 行下面（两种排序模式都有，子 agent 行下也
-有）。点那条待办同样打开详情窗；agent 名下没有待办时那行不变，不占额外空间。
+关联到 agent 的**开放**待办显示在 Agents 栏对应 agent 行下面（两种排序模式都有，子 agent
+行下也有）。点那条待办同样打开详情窗；agent 名下没有待办时那行不变，不占额外空间。
+已完成/已取消不在 Agents 栏展开，统一在侧栏顶部「已完成」入口打开的页面里。
 **它同时也显示在 Spaces 侧栏**（按关联当时记下的 space 归组），两个视图是同一批事的
 两种看法：Agents 栏按「谁在做」，侧栏按「在哪个 space」。
 
@@ -195,7 +198,7 @@ space 归属来自 agent，不是用户直接挂的 space。
 - 关联：点 `×` 移除；点「加到」下的 space 名添加。关联了 agent 时这里显示 agent 名与 `×`
 - 备注：点「编辑备注」修改
 - 时间线：最近 8 条变更
-- 归档：从所有列表收起，数据仍保留
+- 归档：从所有开放待办列表收起，数据仍保留（已完成页仍列出已归档的完成/取消事项）
 
 关闭方式：右上角 ✕，或按 Esc（正在编辑标题或备注时，Esc 先退出编辑，再按一次才关窗）。标题编辑与
 备注编辑不会同时开着——点其中一个就收掉另一个。改动立刻落盘，侧栏在三秒内跟上。
@@ -204,6 +207,18 @@ space 归属来自 agent，不是用户直接挂的 space。
 space 上。要挂到某个 space，用那个 space 行上的 ＋。
 
 快速记录窗是 dialog：回车创建、Esc 关闭，右上角也有 ✕。
+
+### 已完成页
+
+点侧栏顶部「已完成」打开一个可拖动的悬浮窗，**全库**的完成（`done`）与取消
+（`cancelled`）都收在这里，按最近更新的排在最上；每行是状态字形 + 完成/取消 +
+优先级 + 标题 + 相对时间。点任意一行打开该事项的详情窗，可以改状态或重新打开
+（reopen）。Esc 或右上角 ✕ 关窗。
+
+它是「按需加载」的：只有点入口打开这个窗口时才读账本，列表用虚拟列表只画可见的
+那些行，所以已完成的越攒越多也不会让侧栏变长或让窗口变卡。窗口开着时账本变化会
+跟着刷新。已归档的完成/取消事项**也**在这个页面里——归档不再把它们从这个页面
+藏起来，但照样不出现在任何开放待办列表里。
 
 ### 用 CodeBuddy / Cursor 打开
 
@@ -300,9 +315,10 @@ herdr-todo add -- "--space 是标题的一部分"
 各产生一条记录。备注只记字数变化，正文留在事项里，不把长文本塞进时间线。
 
 **归档与取消是两件事。** 取消（`cancelled`）表示「这件事不做了」，是一个可以 reopen 的
-正常状态；归档表示「别在列表里烦我」，事项从所有列表移除但数据完整保留，`list --all`
-与 `export` 仍可读。`unarchive` 或 `status --reopen` 都能把它放回来——不会出现
-「reopen 之后还在归档里」的死结。
+正常状态；归档表示「别在列表里烦我」，事项从所有**开放待办**列表收起但数据完整保留，
+`list --all` 与 `export` 仍可读。归档时若事项还没结束会顺带置为 `cancelled`，所以它
+也会出现在「已完成」页里——归档不再把这个页面里的一批事藏起来。`unarchive` 或
+`status --reopen` 都能把它放回来——不会出现「reopen 之后还在归档里」的死结。
 
 **space 关掉不会丢事项。** 关联的 space 消失后，事项仍在，归入「space 已不存在」组，
 可以重新关联到别的 space。
@@ -401,7 +417,7 @@ mysql -u root herdr_todo < db/schema.sql   # 库已存在、只想建表时
 npm test                     # 单测：规则层 / 只读侧 / 缓存原语 / 配置解析 / argv 形态 / 同步一致性 / 导入 / 脚本语法
 npm run test:db              # 同上，并且**要求**真 MySQL：连不上直接失败，不跳过
 sh tests/cli.test.sh         # CLI 端到端（连测试库；连不上会跳过并说明）
-sh scripts/sync-core.sh      # 改完 src/core.js / todo-view.js / todo-drag.js / mod/store.js 后同步副本
+sh scripts/sync-core.sh      # 改完 src/core.js / todo-view.js / completed-view.js / todo-drag.js / mod/store.js 后同步副本
 ```
 
 集成测试与端到端脚本默认连 `mysql://root@127.0.0.1:3306/herdr_todo_test`，可用
@@ -453,11 +469,13 @@ mod/menu/main.js`）。`menu-todo` 因为上游正文里没有可依赖的空位
 一旦缺失，space 的整份右键菜单（重命名/关闭/worktree 全部）会一起静默失效。重新克隆
 `spaces-todo` 时这段同样要贴回。
 
-两个克隆件的 `core.js` / `store.js`（以及 `todo-view.js`、`todo-drag.js`）都由
-`scripts/sync-core.sh` 生成副本，`npm test` 会比对内容——这几个文件分叉是最隐蔽的一种
-漂移：`todo-view.js` 分叉会让侧栏与 Agents 栏用两套「这条该显示在哪」的算法，各自看起来
-都对，合起来就重复或丢失；`todo-drag.js` 分叉会让一侧认不出另一侧发起的手势（例如侧栏
-拖出来的手势 Agents 栏不认，或跟随标签只有一边画得出来）。
+两个克隆件的 `core.js` / `store.js`（以及 `todo-view.js`、`completed-view.js`、
+`todo-drag.js`）都由 `scripts/sync-core.sh` 生成副本，`npm test` 会比对内容——这几个文件
+分叉是最隐蔽的一种漂移：`todo-view.js` 分叉会让侧栏与 Agents 栏用两套「这条该显示在
+哪」的算法，各自看起来都对，合起来就重复或丢失；`completed-view.js` 分叉会让两栏与
+已完成页的口径不一致（例如侧栏不再画已完成目录、页面却漏掉归档项）；`todo-drag.js`
+分叉会让一侧认不出另一侧发起的手势（例如侧栏拖出来的手势 Agents 栏不认，或跟随标签
+只有一边画得出来）。
 
 拖拽之所以要跨两个 mod：宿主没有跨 mod 的拖拽通道，也不把指针事件发给别的 mod。
 手势写在 `shared("todo.drag")` 里，任何 mod 一写就让所有 mod 重渲染并重读——这是唯一的

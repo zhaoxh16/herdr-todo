@@ -237,11 +237,11 @@ test("spaces-todo：绑定 agent 的事项也落进它 agent.space 的 space 组
   };
   const g = inst.todoGroups();
   assert.deepEqual(
-    g.spaces.flatMap((x) => x.open.map((i) => i.id)),
+    g.spaces.flatMap((x) => x.items.map((i) => i.id)),
     ["t1"],
     "应按事项里记下的 agent.space（spA）显示，而不是 agent 现在所在的 spB",
   );
-  assert.deepEqual(g.unlinked.open, [], "关联了 agent 就不算未关联");
+  assert.deepEqual(g.unlinked, [], "关联了 agent 就不算未关联");
 });
 
 // 未关联与「space 已不存在」是同一类：都没落到当前在用的 space 上，该一起放在
@@ -698,8 +698,8 @@ const el = new Proxy(function () {}, {
         return el;
       };
     }
-    if (k === "on_click" || k === "on_mouse_down" || k === "on_key_down") {
-      // on_mouse_down 是 (button, fn)；on_click / on_key_down 是 (fn)。
+    if (k === "on_click" || k === "on_mouse_down" || k === "on_key_down" || k === "on_item_click") {
+      // on_mouse_down 是 (button, fn)；on_click / on_key_down / on_item_click 是 (fn)。
       return (...a) => {
         const fn = a.filter((x) => typeof x === "function").at(-1);
         (globalThis.__clicks ??= []).push([k, fn, globalThis.__cur ?? null, ...a.slice(0, a.indexOf(fn))]);
@@ -741,8 +741,8 @@ const el = new Proxy(function () {}, {
         return el;
       };
     }
-    if (k === "on_click" || k === "on_mouse_down" || k === "on_key_down") {
-      // on_mouse_down 是 (button, fn)；on_click / on_key_down 是 (fn)。
+    if (k === "on_click" || k === "on_mouse_down" || k === "on_key_down" || k === "on_item_click") {
+      // on_mouse_down 是 (button, fn)；on_click / on_key_down / on_item_click 是 (fn)。
       return (...a) => {
         const fn = a.filter((x) => typeof x === "function").at(-1);
         (globalThis.__clicks ??= []).push([k, fn, globalThis.__cur ?? null, ...a.slice(0, a.indexOf(fn))]);
@@ -785,7 +785,14 @@ export class TextareaState {
   }
 }
 export const Textarea = { new: (st) => { (globalThis.__textareas ??= []).push(st); return { state: st }; } };
-export const ScrollHandle = { new: () => ({ scroll_to_item() {}, track_scroll() {} }) };`;
+export const ScrollHandle = { new: () => ({ scroll_to_item() {}, track_scroll() {} }) };
+// 虚拟列表：记下 item_count / get_key / render，好让「只画可见行」与
+// on_item_click 的 key 都能被断言。列表本身仍返回 el，所以 on_item_click 会
+// 像普通元素方法一样记进 __clicks，fire() 能按 id 找到它。
+export const v_virtual_list = (id, count, size, getKey, render) => {
+  (globalThis.__lists ??= []).push({ id, count, size, getKey, render });
+  return el;
+};`;
 
 // 详情窗需要一条账本。read() 走 readTextFile → normalizeState，所以写成真 JSON。
 const ITEM = {
@@ -1200,4 +1207,319 @@ test("详情窗：上一轮保存回来时不再清掉用户正在编辑的新�
   assert.ok(s.execs.length >= 1, "第一轮应已发出命令");
   assert.equal(inst.titleDraft?.value?.(), "版本B", "第一轮的 onDone 不能吞掉第二轮输入");
   assert.equal(inst.titleEditingId, "t1", "第二轮编辑态应还活着");
+});
+
+// ---------- 已完成：侧栏入口 + 单独页面 ----------
+//
+// 用户 2026-12-11：所有已完成不管哪个 space 都在同一个单独页面；两栏不再有
+// 「已完成 N」目录；入口与「未关联」同级、不显示数量；打开才读、只画可见行。
+// 这些是真的跑 grouped() / render() 后按渲染出的元素与事件断言，不是查源码文本。
+
+// 记录型替身：每个元素记住 id、child/children 收到的东西、文字与挂在它上面的事件。
+const RECORD_ID_KIT = `
+const mk = () => {
+  const box = { id: null, kids: [], text: [], events: [], lists: [] };
+  const el = new Proxy(function () {}, {
+    get: (t, k) => {
+      if (k === "then") return undefined;
+      if (k === "__box") return box;
+      if (k === "id") return (v) => { box.id = v; return el; };
+      if (k === "child") return (v) => { box.kids.push(v); if (typeof v === "string") box.text.push(v); return el; };
+      if (k === "children") return (v) => { box.kids.push(...(v ?? [])); for (const x of v ?? []) if (typeof x === "string") box.text.push(x); return el; };
+      if (k === "on_click" || k === "on_item_click" || k === "on_key_down" || k === "on_mouse_down" || k === "on_mouse_up" || k === "on_hover" || k === "on_mouse_move") {
+        return (...a) => { box.events.push([k, a.filter((x) => typeof x === "function").at(-1), ...a.filter((x) => typeof x !== "function")]); return el; };
+      }
+      return el;
+    },
+    apply: () => el,
+  });
+  return el;
+};
+export class View { constructor() {} }
+export const div = () => mk(), svg = () => mk(), image = () => mk();`;
+
+const RECORD_ID_BASE = `
+const mk = () => {
+  const box = { id: null, kids: [], text: [], events: [], lists: [] };
+  const el = new Proxy(function () {}, {
+    get: (t, k) => {
+      if (k === "then") return undefined;
+      if (k === "__box") return box;
+      if (k === "id") return (v) => { box.id = v; return el; };
+      if (k === "child") return (v) => { box.kids.push(v); if (typeof v === "string") box.text.push(v); return el; };
+      if (k === "children") return (v) => { box.kids.push(...(v ?? [])); for (const x of v ?? []) if (typeof x === "string") box.text.push(x); return el; };
+      if (k === "on_click" || k === "on_item_click" || k === "on_key_down" || k === "on_mouse_down" || k === "on_mouse_up" || k === "on_hover" || k === "on_mouse_move") {
+        return (...a) => { box.events.push([k, a.filter((x) => typeof x === "function").at(-1), ...a.filter((x) => typeof x !== "function")]); return el; };
+      }
+      return el;
+    },
+    apply: () => el,
+  });
+  return el;
+};
+export class InputState { static new(o) { return { value: () => o?.value ?? "", set_value() {}, focus() {}, on() { return true; } }; } }
+export const Input = { new: (st) => ({ state: st }) };
+export class TextareaState { static new(o) { return { value: () => o?.value ?? "", set_value() {}, focus() {}, on() { return true; } }; } }
+export const Textarea = { new: (st) => ({ state: st }) };
+export const v_flex = () => mk(), h_flex = () => mk();
+export const ScrollHandle = { new: () => ({ scroll_to_item() {}, track_scroll() {} }) };
+export const v_virtual_list = (id, count, size, getKey, render) => {
+  // 列表本体也当成一个元素：on_item_click 挂在它上面，id 用列表 id。
+  const list = mk();
+  list.id(id);
+  list.__box.lists.push({ id, count, size, getKey, render });
+  return list;
+};`;
+
+/** 递归收集一棵渲染树里的所有 box。 */
+function boxes(el, out = []) {
+  if (!el || (typeof el !== "object" && typeof el !== "function")) return out;
+  const b = el.__box;
+  if (!b) return out;
+  out.push(b);
+  for (const kid of b.kids ?? []) boxes(kid, out);
+  return out;
+}
+
+const allText = (root) => boxes(root).flatMap((b) => b.text);
+const eventOf = (root, id, kind) => boxes(root).find((b) => b.id === id)?.events.find((e) => e[0] === kind);
+
+/** 造一条符合 normalizeState 的事项。 */
+function ledgerItem(id, over = {}) {
+  return {
+    id, num: 1, title: id, note: "", priority: "P2", status: "todo", spaces: [],
+    created: 1, updated: 2, timeline: [], ...over,
+  };
+}
+
+async function completedSidebar() {
+  const { mod, s } = await loadMod("spaces", { herdr: DROP_HERDR, gpk: RECORD_ID_KIT, base: RECORD_ID_BASE });
+  s.spaces = [{ id: "spA", name: "A" }];
+  const inst = spacesView(mod);
+  inst.todoState = { items: [
+    ledgerItem("open", { spaces: ["spA"] }),
+    ledgerItem("doneSpA", { spaces: ["spA"], status: "done", closedAt: 9 }),
+    ledgerItem("doneGone", { spaces: ["spGone"], status: "cancelled", closedAt: 8 }),
+    ledgerItem("doneArch", { status: "done", archived: 9, closedAt: 7 }),
+  ] };
+  return { mod, s, inst };
+}
+
+test("spaces-todo：顶部「已完成」入口与「未关联」同级、不显示数量、两栏没有已完成目录", async () => {
+  const { inst } = await completedSidebar();
+  const trees = inst.grouped(THEME, false);
+  const all = trees.flatMap((t) => boxes(t));
+  const ids = all.map((b) => b.id).filter(Boolean);
+  assert.ok(ids.includes("todo-completed-head"), `应有「已完成」入口，实际：${JSON.stringify(ids)}`);
+  assert.ok(ids.includes("todo-unlinked-head"), "「未关联」仍在顶部");
+  // 与「未关联」同一级别：两者都是 grouped() 返回的 direct child 的顶层元素。
+  const topIdx = trees.map(firstId);
+  assert.ok(topIdx.indexOf("todo-completed-head") < topIdx.indexOf("todo-unlinked-head"),
+    `「已完成」应在「未关联」之前，实际：${JSON.stringify(topIdx)}`);
+  assert.ok(topIdx.indexOf("todo-completed-head") < topIdx.indexOf("space-row-spA"),
+    `「已完成」应在第一个 space 之前，实际：${JSON.stringify(topIdx)}`);
+  // 不显示数量：入口元素子树里的文本只能是「已完成」，没有数字子节点。
+  const head = trees.map((t) => boxes(t).find((b) => b.id === "todo-completed-head")).find(Boolean);
+  assert.ok(head, "应能定位入口元素");
+  const headText = [head.text, ...head.kids.flatMap((k) => boxes(k).flatMap((b) => b.text))].flat();
+  assert.deepEqual(headText, ["已完成"], `入口不该带数量：${JSON.stringify(headText)}`);
+  const text = trees.flatMap((t) => allText(t));
+  // 两栏共用的 todoLines 不再产出任何目录行（id `todo-done-*`）或「已完成 N」文本。
+  assert.ok(!ids.some((x) => x.startsWith("todo-done-")), `侧栏不该有已完成目录：${JSON.stringify(ids)}`);
+  assert.ok(!text.some((x) => /▸ 已完成|▾ 已完成/.test(x)), `不该出现「已完成 N」：${JSON.stringify(text)}`);
+  // 开放项照常画、已完成的任何一条都不进侧栏。
+  assert.ok(ids.includes("todo-spA-open"), `开放行应还在：${JSON.stringify(ids)}`);
+  for (const doneId of ["doneSpA", "doneGone", "doneArch"]) {
+    assert.ok(!ids.some((x) => x.endsWith(`-${doneId}`)), `${doneId} 不该出现在侧栏`);
+  }
+});
+
+test("spaces-todo：点「已完成」入口打开单独页面（正确 mod / key / props）", async () => {
+  const { s, inst } = await completedSidebar();
+  const trees = inst.grouped(THEME, false);
+  const before = s.overlays.length;
+  const click = eventOf(trees[0], "todo-completed-head", "on_click");
+  assert.ok(click, "入口行应挂 on_click");
+  click[1]();
+  const spec = s.overlays.at(-1);
+  assert.equal(s.overlays.length, before + 1, "点一次只开一个窗口");
+  assert.equal(spec.mod, "herdr-todo");
+  assert.equal(spec.kind, "window");
+  assert.equal(spec.key, "herdr-todo-completed", "同 key 再开会替换已开的，不会叠多个列表");
+  assert.deepEqual(spec.props, { completed: true });
+  assert.ok(spec.width > 0 && spec.height > 0, "window 形态必须给尺寸");
+});
+
+test("spaces-todo：activeAt 为新增的「已完成」入口补偿了下标", async () => {
+  const { s, inst } = await completedSidebar();
+  // 上游 grouped() 在「没有活动 space」时给 -1，包装不该补偿（-1 表示没画）。
+  inst.grouped(THEME, false);
+  assert.equal(inst.activeAt, -1, "没有活动 space 时上游给 -1，不该补偿");
+  // 让真实 space 成为活动 space：上游这次算出 0（活动 space 是列表第 0 行），
+  // 包装再加上前置插入的 2 行（completedHead + 未关联 head）。
+  s.spaces[0].active = true;
+  inst.grouped(THEME, false);
+  assert.equal(inst.activeAt, 2, "包装应把「已完成」入口和「未关联」两行都补偿进下标");
+});
+
+// ---------- herdr-todo：已完成页窗口 ----------
+//
+// 用与详情窗同一套真实 mod 实例：props().completed 决定形态，read() 真读一份
+// 替身账本，render() 真跑一遍。断言「打开才读」「只画可见行」「点行进详情窗」
+// 这三个可观察行为，不绑内部函数名。
+
+async function loadCompleted({ status = "done", count = 3 } = {}) {
+  const stub = HERDR_STUB.replace(
+    /^export const watchFolder = .*$/m,
+    'export const watchFolder = () => new Promise(() => {});',
+  ).replace(
+    /^export const readTextFile = .*$/m,
+    'export const readTextFile = async (p) => { s.reads = (s.reads ?? 0) + 1; return (s.files ?? {})[p] ?? null; };',
+  );
+  const { mod, s } = await loadMod(".", { herdr: stub, gpk: RECORD_KIT, base: RECORD_BASE });
+  s.props = { completed: true, overlay: "o1" };
+  const items = Array.from({ length: count }, (_, i) => ledgerItem(`c${i}`, {
+    num: i + 1, status, updated: 100 + i,
+  }));
+  items.push(ledgerItem("open", { status: "todo", updated: 999 }));
+  s.files["/tmp/home/.local/share/herdr-todo/todos.json"] = JSON.stringify({ v: 2, synced_through: 0, synced_at: 0, items });
+  globalThis.__seen = []; globalThis.__clicks = []; globalThis.__ids = [];
+  globalThis.__labels = []; globalThis.__styles = []; globalThis.__states = [];
+  globalThis.__inputs = []; globalThis.__textareas = []; globalThis.__submits = {};
+  globalThis.__focused = "frame"; globalThis.__lists = [];
+  const Cls = mod.default;
+  const inst = Object.create(Cls.prototype);
+  Cls.prototype.init.call(inst, {}, detailCx());
+  await settle();
+  return { mod, s, inst, Cls, items };
+}
+
+test("已完成页：只有打开这个实例时才读账本，且是全库已完成（不按 space 分组）", async () => {
+  const { s, inst, Cls, items } = await loadCompleted({ count: 4 });
+  assert.equal(inst.mode, "completed", "props().completed 应分流到已完成页");
+  assert.equal(s.reads, 1, "开窗即读一次账本");
+  // 「打开才读」的可证伪面：其它形态的实例不该为已完成页读账本。
+  const capture = Object.create(Cls.prototype);
+  const before = s.reads;
+  s.props = { capture: true, overlay: "o9" };
+  Cls.prototype.init.call(capture, {}, detailCx());
+  await settle();
+  assert.equal(capture.mode, "capture");
+  assert.equal(s.reads, before, "快速记录窗不该读账本；只有已完成页实例在读");
+  const lists = globalThis.__lists;
+  assert.equal(lists.length, 0, "还没 render 不该有列表元素");
+  Cls.prototype.render.call(inst, fakeCx());
+  assert.equal(globalThis.__lists.length, 1, "应画出一个虚拟列表，而不是按 space 分组的多棵树");
+  const list = globalThis.__lists[0];
+  assert.equal(list.count, 4, `item_count 应等于全库已完成条数（4），实际 ${list.count}`);
+  assert.deepEqual(
+    Array.from({ length: list.count }, (_, i) => list.getKey(i)).sort(),
+    items.slice(0, 4).map((x) => x.id).sort(),
+    "get_key 应是事项 id，on_item_click 才能定位被点的那一条",
+  );
+});
+
+test("已完成页：只画可见区间的行，点一行打开对应的详情窗", async () => {
+  const { s, inst, Cls } = await loadCompleted({ count: 1000 });
+  Cls.prototype.render.call(inst, fakeCx());
+  const list = globalThis.__lists[0];
+  assert.equal(list.count, 1000, "一千条已完成也应该只是一个 item_count");
+  // 真的调 render(range)，只应返回 range 覆盖的那几行元素，不是 1000 行。
+  const rows = list.render({ start: 10, end: 14 }, fakeCx());
+  assert.equal(rows.length, 4, `只画可见的 4 行，实际 ${rows.length}`);
+  const ids = globalThis.__ids.slice(-40);
+  assert.ok(ids.length > 0, "render(range) 应真的产出带 id 的行元素");
+  // 行的 id 必须与 getKey(index) 对得上：列表按 updated 倒序，index 10 不是 c10。
+  for (const i of [10, 11, 12, 13]) {
+    assert.ok(ids.includes(`completed-${list.getKey(i)}`), `应画 index ${i} 对应的 ${list.getKey(i)}`);
+  }
+  assert.ok(ids.some((x) => String(x).startsWith("completed-")), "应画出可见行");
+  assert.ok(!ids.includes(`completed-${list.getKey(999)}`), "不该把最后一行也画出来");
+  // 点击走列表的 on_item_click，key 是事项 id。
+  const click = globalThis.__clicks.find(([k]) => k === "on_item_click");
+  assert.ok(click, "虚拟列表应挂 on_item_click（行内禁止注册 handler）");
+  const before = s.overlays.length;
+  click[1](list.getKey(11));
+  const spec = s.overlays.at(-1);
+  assert.equal(s.overlays.length, before + 1);
+  assert.equal(spec.key, "herdr-todo-detail");
+  assert.deepEqual(spec.props, { detail: list.getKey(11) }, "点第 11 行应打开那条事项的详情窗");
+  assert.equal(s.execs.length, 0, "已完成页只读：不该发任何写命令");
+});
+
+test("已完成页：列表区按下被拦住，不会被当成拖窗口而吞掉行点击", async () => {
+  const { inst, Cls } = await loadCompleted({ count: 4 });
+  Cls.prototype.render.call(inst, fakeCx());
+  // window 形态被任何未被阻止的按下拖动；列表区必须 stop 掉按下，否则
+  // on_item_click 收不到（详情窗标题与按钮也是同一原因加了 stop）。
+  const press = globalThis.__clicks.find(([k, , at]) => k === "on_mouse_down" && at === "completed-scroll");
+  assert.ok(press, "列表区应挂 on_mouse_down(left)");
+  assert.equal(press[3], "left", "只拦左键按下");
+  let stopped = false;
+  press[1]({}, { stop_propagation: () => { stopped = true; } });
+  assert.ok(stopped, "按下必须 stop_propagation，否则点击会被当成拖窗口");
+});
+
+test("已完成页：取消行标成「取消」而不是「完成」", async () => {
+  const { inst, Cls } = await loadCompleted({ count: 3, status: "cancelled" });
+  Cls.prototype.render.call(inst, fakeCx());
+  const list = globalThis.__lists[0];
+  const rows = list.render({ start: 0, end: 2 }, fakeCx());
+  assert.equal(rows.length, 2);
+  // 行里的文字由 RECORD_KIT 的 div() 记录；字形「✕」与标签「取消」都应出现两次。
+  // 只看 render(range) 当次产出的标签：每行 5 段文本（字形/标签/优先级/标题/时间）× 2 行。
+  const labels = globalThis.__labels.slice(-10);
+  assert.equal(labels.filter((x) => x === "取消").length, 2, `取消标签应有两条，实际 ${JSON.stringify(labels)}`);
+  assert.ok(!labels.includes("完成"), "取消行不该标成完成");
+  assert.deepEqual([labels[0], labels[5]], ["✕", "✕"], `两行字形都应是 ✕，实际 ${JSON.stringify(labels)}`);
+});
+
+test("已完成页：空列表能关窗（✕ 与 Esc），且空态文案可见", async () => {
+  const { s, inst, Cls } = await loadCompleted({ count: 0 });
+  Cls.prototype.render.call(inst, fakeCx());
+  assert.equal(globalThis.__lists.length, 0, "空列表不该画虚拟列表");
+  assert.ok(globalThis.__labels.includes("还没有已完成的事项"), "空态要说人话");
+  assert.ok(globalThis.__ids.includes("completed-root"), "空态也要有可聚焦的外框");
+  // ✕ 与 Esc 都能关窗：按 id 找到 ✕ 按钮的点击回调（buttonSeq 每次渲染从 1 数）。
+  const closeBtn = globalThis.__clicks.find(([k, , at]) => k === "on_click" && at === "btn-✕-1");
+  assert.ok(closeBtn, "右上角应有可点的 ✕");
+  closeBtn[1]();
+  assert.ok(s.closes.includes("o1"), "✕ 应关掉这扇窗");
+  const esc = globalThis.__clicks.find(([k]) => k === "on_key_down");
+  assert.ok(esc, "window 形态必须自己接 Esc");
+  esc[1]({ key: "escape" });
+  assert.equal(s.closes.length, 2, "Esc 也关一次");
+  // 详情窗形态没有被这次改动带坏：props().detail 仍走老路。
+  const detail = Object.create(Cls.prototype);
+  s.props = { detail: "c0", overlay: "o2" };
+  Cls.prototype.init.call(detail, {}, detailCx());
+  await settle();
+  assert.equal(detail.mode, "detail");
+});
+
+test("agents-todo：todoLinesFor 只画开放行，不再有「已完成 N」目录", async () => {
+  // Agents mod 比 DROP_HERDR 多要 setAgentOrder / focused / notify 这三个导出。
+  const herdr = DROP_HERDR + `
+export const setAgentOrder = () => null;`;
+  // Agents 上游把 localStorage 当宿主全局用（不是 herdr 的导出）。
+  globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  const { mod, s } = await loadMod("agents", { herdr, gpk: RECORD_ID_KIT, base: RECORD_ID_BASE });
+  s.agents = [{ address: "dev5/t2", space: "spA", title: "claude" }];
+  const inst = Object.create(mod.default.prototype);
+  mod.default.prototype.init.call(inst, {}, fakeCx());
+  await settle();
+  inst.todoState = { items: [
+    ledgerItem("open", { agent: { address: "dev5/t2", space: "spA" } }),
+    ledgerItem("closed", { agent: { address: "dev5/t2", space: "spA" }, status: "done", closedAt: 9 }),
+    ledgerItem("arch", { agent: { address: "dev5/t2", space: "spA" }, status: "cancelled", archived: 9, closedAt: 8 }),
+  ] };
+  const rows = inst.todoLinesFor("dev5/t2", THEME, 30);
+  const all = rows.flatMap((r) => boxes(r));
+  const ids = all.map((b) => b.id).filter(Boolean);
+  assert.ok(ids.includes("atodo-dev5/t2-open"), `开放行应在，实际 ${JSON.stringify(ids)}`);
+  assert.ok(!ids.some((x) => x.startsWith("atodo-done-")), `Agents 栏不该有已完成目录：${JSON.stringify(ids)}`);
+  const text = all.flatMap((b) => b.text);
+  assert.ok(!text.some((x) => /已完成\s*\d|▸ 已完成|▾ 已完成/.test(x)), `不该出现「已完成 N」：${JSON.stringify(text)}`);
+  // 折叠提示的计数按新的开放数组：只数开放项，不把已完成算进去。
+  assert.equal(inst.todoCountFor("dev5/t2", []), 1);
 });

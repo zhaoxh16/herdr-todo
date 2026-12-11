@@ -8,6 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { deriveSidebar, deriveAgents, isDropBackToSelf } from "../mod/spaces/todo-view.js";
+import { deriveCompleted } from "../mod/completed-view.js";
 
 const SPACES = [
   { id: "spA", name: "A" },
@@ -51,25 +52,25 @@ const AGENTS = [
 test("关联活着 agent 的事项也显示在它 agent.space 对应的 space 组下", () => {
   const it = item("t1", { agent: { address: "dev5/t2", space: "spA" } });
   const g = deriveSidebar({ items: [it] }, SPACES);
-  assert.deepEqual(ids(g.spaces[0].open), ["t1"], "应出现在它 agent 所在的 spA");
-  assert.deepEqual(ids(g.unlinked.open), [], "关联了 agent 就不算未关联");
+  assert.deepEqual(ids(g.spaces[0].items), ["t1"], "应出现在它 agent 所在的 spA");
+  assert.deepEqual(ids(g.unlinked), [], "关联了 agent 就不算未关联");
   // 不应落到别的 space 组，也不应进孤儿组。
-  assert.deepEqual(ids(g.spaces[1].open), []);
-  assert.deepEqual(ids(g.orphans.open), []);
+  assert.deepEqual(ids(g.spaces[1].items), []);
+  assert.deepEqual(ids(g.orphans), []);
 });
 
 test("agent 已关掉：仍按关联当时的 space 显示在侧栏", () => {
   const it = item("t1", { agent: { address: "dev5/gone", space: "spB" } });
   const g = deriveSidebar({ items: [it] }, SPACES);
-  assert.deepEqual(ids(g.spaces[1].open), ["t1"], "应显示在 spB");
-  assert.deepEqual(ids(g.unlinked.open), []);
+  assert.deepEqual(ids(g.spaces[1].items), ["t1"], "应显示在 spB");
+  assert.deepEqual(ids(g.unlinked), []);
 });
 
 test("agent 关掉且它当时的 space 也没了：进孤儿组", () => {
   const it = item("t1", { agent: { address: "dev5/gone", space: "spGone" } });
   const g = deriveSidebar({ items: [it] }, SPACES);
-  assert.deepEqual(ids(g.orphans.open), ["t1"]);
-  assert.deepEqual(g.spaces.flatMap((s) => ids(s.open)), []);
+  assert.deepEqual(ids(g.orphans), ["t1"]);
+  assert.deepEqual(g.spaces.flatMap((s) => ids(s.items)), []);
 });
 
 // 「agent 搬家后侧栏不跟着跳」的口径在派生层结构上不可观测：deriveSidebar 只接
@@ -89,8 +90,8 @@ test("deriveSidebar 不需要 agent 列表：传不传结果一样", () => {
   const b = deriveSidebar(st, SPACES, moved);
   assert.deepEqual(b, a);
   // 同时钉住归组结果本身：仍按事项记下的 spA，不跟到第三参的 spB。
-  assert.deepEqual(ids(a.spaces[0].open), ["t1"]);
-  assert.deepEqual(ids(a.spaces[1].open), []);
+  assert.deepEqual(ids(a.spaces[0].items), ["t1"]);
+  assert.deepEqual(ids(a.spaces[1].items), []);
 });
 
 test("deriveAgents：每个 agent 名下只有关联到它的事项", () => {
@@ -98,8 +99,8 @@ test("deriveAgents：每个 agent 名下只有关联到它的事项", () => {
   const b = item("t2", { agent: { address: "dev8/t1", space: "spB" }, status: "doing" });
   const c = item("t3", { spaces: ["spA"] });
   const g = deriveAgents({ items: [a, b, c] }, AGENTS);
-  assert.deepEqual(ids(g.get("dev5/t2").open), ["t1"]);
-  assert.deepEqual(ids(g.get("dev8/t1").open), ["t2"]);
+  assert.deepEqual(ids(g.get("dev5/t2")), ["t1"]);
+  assert.deepEqual(ids(g.get("dev8/t1")), ["t2"]);
   assert.equal(g.has("t3"), false, "没关联 agent 的事项不出现在任何 agent 下");
 });
 
@@ -121,92 +122,85 @@ test("不变量：每条 agent 事项在侧栏绝不丢失，活 agent 时两视
     const st = { items: [item("t1", { agent })] };
     const g = deriveSidebar(st, SPACES);
     const sidebar = [
-      ...ids(g.unlinked.open),
-      ...ids(g.orphans.open),
-      ...g.spaces.flatMap((s) => ids(s.open)),
+      ...ids(g.unlinked),
+      ...ids(g.orphans),
+      ...g.spaces.flatMap((s) => ids(s.items)),
     ];
-    const agBar = [...deriveAgents(st, AGENTS).values()].flatMap((b) => ids(b.open));
+    const agBar = [...deriveAgents(st, AGENTS).values()].flatMap(ids);
     assert.deepEqual(sidebar, ["t1"], `${name}：侧栏应恰好出现一次，实际 ${JSON.stringify(sidebar)}`);
     assert.equal(sidebar.length + agBar.length, want, `${name}：两视图合计出现次数`);
   }
 });
 
-test("不变量：已完成与已归档的口径在两个视图里一致", () => {
+test("不变量：已完成与归档都不进两栏的开放行", () => {
   const st = {
     items: [
       item("live", { agent: { address: "dev5/t2", space: "spA" }, status: "done" }),
-      item("arch", { agent: { address: "dev5/t2", space: "spA" }, archived: 9 }),
+      // applyArchive 会把未结束的事项顺带置为 cancelled，归档项因此是已完成页的一员。
+      item("arch", { agent: { address: "dev5/t2", space: "spA" }, archived: 9, status: "cancelled" }),
     ],
   };
   const g = deriveSidebar(st, SPACES);
   const ag = deriveAgents(st, AGENTS).get("dev5/t2");
-  // 活 agent 的已完成事项：侧栏收在 spA 的 closed 里，Agents 栏也收在 closed 里。
-  assert.deepEqual(ids(g.spaces[0].closed), ["live"]);
-  assert.deepEqual(ids(g.orphans.closed), []);
-  assert.deepEqual(ids(ag.closed), ["live"]);
-  // 归档项两边都不出现。
-  assert.deepEqual(ids(g.spaces[0].open), []);
-  assert.deepEqual(ids(ag.open), []);
-  assert.ok(!ag.closed.some((i) => i.id === "arch"));
+  // 已完成不再按组收进侧栏 / Agents 栏，两栏都只画开放行。
+  assert.deepEqual(ids(g.spaces[0].items), []);
+  assert.deepEqual(ids(g.orphans), []);
+  assert.deepEqual(ids(ag), []);
+  assert.deepEqual(ids(g.unlinked), []);
+  // 它们都由单独页面收走（含归档项），见下面的 deriveCompleted 用例。
+  assert.deepEqual(new Set(ids(deriveCompleted(st))), new Set(["live", "arch"]));
 });
 
 test("未关联事项进 unlinked，且不落在任何 space 组", () => {
   const g = deriveSidebar({ items: [item("t1")] }, SPACES);
-  assert.deepEqual(ids(g.unlinked.open), ["t1"]);
-  for (const s of g.spaces) assert.deepEqual(ids(s.open), []);
+  assert.deepEqual(ids(g.unlinked), ["t1"]);
+  for (const s of g.spaces) assert.deepEqual(ids(s.items), []);
 });
 
 test("一个事项关联多个 space 时，在每个组各出现一次", () => {
   const g = deriveSidebar({ items: [item("t1", { spaces: ["spA", "spB"] })] }, SPACES);
-  assert.deepEqual(ids(g.spaces[0].open), ["t1"]);
-  assert.deepEqual(ids(g.spaces[1].open), ["t1"]);
-  assert.deepEqual(ids(g.spaces[2].open), []);
+  assert.deepEqual(ids(g.spaces[0].items), ["t1"]);
+  assert.deepEqual(ids(g.spaces[1].items), ["t1"]);
+  assert.deepEqual(ids(g.spaces[2].items), []);
 });
 
 test("空 space 仍然返回一个空组（不是缺项）", () => {
   const g = deriveSidebar({ items: [] }, SPACES);
   assert.equal(g.spaces.length, 3);
-  for (const s of g.spaces) {
-    assert.deepEqual(ids(s.open), []);
-    assert.deepEqual(ids(s.closed), []);
-  }
+  for (const s of g.spaces) assert.deepEqual(ids(s.items), []);
 });
 
-test("归档项不进任何组，也不计入已完成", () => {
-  const g = deriveSidebar(
-    { items: [item("t1", { spaces: ["spA"], archived: 5 }), item("t2", { spaces: ["spA"] })] },
-    SPACES,
-  );
-  assert.deepEqual(ids(g.spaces[0].open), ["t2"]);
-  assert.deepEqual(ids(g.spaces[0].closed), []);
-  assert.deepEqual(ids(g.unlinked.open), []);
+test("归档项不进任何开放组，但仍能由已完成页找到", () => {
+  const st = { items: [item("t1", { spaces: ["spA"], archived: 5, status: "done" }), item("t2", { spaces: ["spA"] })] };
+  const g = deriveSidebar(st, SPACES);
+  assert.deepEqual(ids(g.spaces[0].items), ["t2"]);
+  assert.deepEqual(ids(g.unlinked), []);
+  assert.deepEqual(ids(deriveCompleted(st)), ["t1"]);
 });
 
-test("已完成/已取消单独成列，不混进开放行", () => {
-  const g = deriveSidebar(
-    {
-      items: [
-        item("t1", { spaces: ["spA"] }),
-        item("t2", { spaces: ["spA"], status: "done" }),
-        item("t3", { spaces: ["spA"], status: "cancelled" }),
-      ],
-    },
-    SPACES,
-  );
-  assert.deepEqual(ids(g.spaces[0].open), ["t1"]);
-  assert.deepEqual(new Set(ids(g.spaces[0].closed)), new Set(["t2", "t3"]));
+test("已完成/已取消不进开放行，全部由单独页面收走", () => {
+  const st = {
+    items: [
+      item("t1", { spaces: ["spA"] }),
+      item("t2", { spaces: ["spA"], status: "done" }),
+      item("t3", { spaces: ["spA"], status: "cancelled" }),
+    ],
+  };
+  const g = deriveSidebar(st, SPACES);
+  assert.deepEqual(ids(g.spaces[0].items), ["t1"]);
+  assert.deepEqual(new Set(ids(deriveCompleted(st))), new Set(["t2", "t3"]));
 });
 
 test("关联的 space 全部不存在时进孤儿组，且不出现在任何 space 组", () => {
   const g = deriveSidebar({ items: [item("t1", { spaces: ["gone"] })] }, SPACES);
-  assert.deepEqual(ids(g.orphans.open), ["t1"]);
-  for (const s of g.spaces) assert.deepEqual(ids(s.open), []);
+  assert.deepEqual(ids(g.orphans), ["t1"]);
+  for (const s of g.spaces) assert.deepEqual(ids(s.items), []);
 });
 
 test("部分关联失效：有落脚处就不重复进孤儿组", () => {
   const g = deriveSidebar({ items: [item("t1", { spaces: ["gone", "spB"] })] }, SPACES);
-  assert.deepEqual(ids(g.spaces[1].open), ["t1"]);
-  assert.deepEqual(ids(g.orphans.open), []);
+  assert.deepEqual(ids(g.spaces[1].items), ["t1"]);
+  assert.deepEqual(ids(g.orphans), []);
 });
 
 test("组内排序：进行中先于待办，同级看优先级", () => {
@@ -220,13 +214,13 @@ test("组内排序：进行中先于待办，同级看优先级", () => {
     },
     SPACES,
   );
-  assert.deepEqual(ids(g.spaces[0].open), ["doingP3", "todoP0", "todoP2"]);
+  assert.deepEqual(ids(g.spaces[0].items), ["doingP3", "todoP0", "todoP2"]);
 });
 
 test("坏输入不炸：items 缺失或 space 列表缺失时返回空结构", () => {
-  assert.deepEqual(deriveSidebar({}, SPACES).unlinked, { open: [], closed: [] });
+  assert.deepEqual(deriveSidebar({}, SPACES).unlinked, []);
   const g = deriveSidebar({ items: [item("t1")] }, undefined);
-  assert.deepEqual(ids(g.unlinked.open), ["t1"]);
+  assert.deepEqual(ids(g.unlinked), ["t1"]);
   assert.deepEqual(g.spaces, []);
 });
 
@@ -263,4 +257,81 @@ test("isDropBackToSelf：未关联 / 孤儿 / 坏手势 / 空目标都不取消"
   assert.equal(isDropBackToSelf({ from: { kind: "orphan", key: "orphan" } }, item("t1"), "spA"), false);
   assert.equal(isDropBackToSelf(null, item("t1"), "spA"), false);
   assert.equal(isDropBackToSelf({ from: { kind: "space", key: "spA" } }, item("t1"), null), false);
+});
+
+// ---------- 单独「已完成」页的数据源 ----------
+//
+// 用户 2026-12-11：所有已完成（不管哪个 space）都在同一个页面，不再按组堆目录。
+// 断言只喂账本、检查返回的 id 列表，所以「按 space 分组」「漏掉归档 / agent /
+// 孤儿」这些行为变化都会红，而内部怎么排序、怎么建 Map 不会。
+
+test("deriveCompleted：跨 space / 未关联 / 孤儿 / agent / 归档的完成与取消全收，且各只一次", () => {
+  const st = {
+    items: [
+      item("a", { spaces: ["spA"], status: "done" }),
+      item("b", { spaces: ["spB"], status: "cancelled" }),
+      item("c", { status: "done" }),
+      item("d", { spaces: ["gone"], status: "cancelled" }),
+      item("e", { agent: { address: "dev5/t2", space: "spA" }, status: "done" }),
+      item("f", { spaces: ["spA"], status: "done", archived: 9 }),
+      // 多 space 的事项在侧栏会出现两次，已完成页里只能有一条。
+      item("g", { spaces: ["spA", "spB"], status: "done" }),
+      item("open1", { spaces: ["spA"], status: "todo" }),
+      item("open2", { status: "doing" }),
+      item("open3", { status: "blocked" }),
+      item("open4", { status: "todo", archived: 9 }),
+    ],
+  };
+  const got = ids(deriveCompleted(st));
+  assert.deepEqual(new Set(got), new Set(["a", "b", "c", "d", "e", "f", "g"]));
+  assert.equal(got.length, 7, "每条已完成只出现一次，不按 space / agent 复制");
+});
+
+test("deriveCompleted：只收终态，且归档不再把已完成藏起来", () => {
+  const st = { items: [
+    item("done", { status: "done" }),
+    item("cancelled", { status: "cancelled" }),
+    item("archDone", { status: "done", archived: 9 }),
+    item("archCancelled", { status: "cancelled", archived: 9 }),
+    item("todo", { status: "todo" }),
+  ] };
+  assert.deepEqual(new Set(ids(deriveCompleted(st))), new Set(["done", "cancelled", "archDone", "archCancelled"]));
+});
+
+test("deriveCompleted：按缓存里唯一可信的 updated 倒序，不按优先级", () => {
+  // 派生缓存的字段白名单不带 closedAt（normalizeState / itemToCache），所以排序
+  // 只能用 updated。用不存在的字段排序会退化成全 0，次序由输入顺序决定。
+  const st = { items: [
+    item("old", { status: "done", updated: 100 }),
+    item("mid", { status: "cancelled", updated: 300 }),
+    item("new", { status: "done", updated: 500 }),
+    item("p0old", { status: "done", updated: 1, priority: "P0" }),
+    item("p3new", { status: "done", updated: 400, priority: "P3" }),
+  ] };
+  assert.deepEqual(ids(deriveCompleted(st)), ["new", "p3new", "mid", "old", "p0old"]);
+});
+
+test("deriveCompleted：坏输入不炸，返回空数组", () => {
+  for (const st of [undefined, null, {}, { items: null }, { items: "x" }, { items: [null, undefined, {}] }]) {
+    assert.deepEqual(deriveCompleted(st), []);
+  }
+});
+
+test("两栏口径与已完成页同源：开放行 ∩ 已完成页为空", () => {
+  const st = {
+    items: [
+      item("a", { spaces: ["spA"], status: "done" }),
+      item("b", { spaces: ["spB"], agent: null, status: "todo" }),
+      item("c", { agent: { address: "dev5/t2", space: "spB" }, status: "cancelled" }),
+      item("d", { agent: { address: "dev5/t2", space: "spA" }, status: "doing" }),
+      item("e", { status: "done", archived: 9 }),
+    ],
+  };
+  const g = deriveSidebar(st, SPACES);
+  const openIds = new Set([
+    ...ids(g.unlinked), ...ids(g.orphans), ...g.spaces.flatMap((s) => ids(s.items)),
+  ]);
+  const pageIds = ids(deriveCompleted(st));
+  for (const id of pageIds) assert.ok(!openIds.has(id), `${id} 不该同时出现在开放行里`);
+  assert.deepEqual(new Set(pageIds), new Set(["a", "c", "e"]));
 });

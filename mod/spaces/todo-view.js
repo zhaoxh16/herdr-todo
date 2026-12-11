@@ -4,8 +4,9 @@
 // 而渲染与 IO 都留在 main.js。
 //
 // 几处口径与 CLI/旧面板保持一致，不能各写一套：
-//  - 归档项不进任何组（用户的意思就是「别在列表里烦我」）；
-//  - 已完成/已取消不进开放的待办行，但按组分开放/已完成，供「已完成 N」展开；
+//  - 归档项不进任何**开放**组（用户的意思就是「别在列表里烦我」）；
+//  - 已完成/已取消不进两栏的开放行，也不再按组堆「已完成 N」目录，全部由
+//    deriveCompleted 收进单独页面（含已归档的：归档不再决定那个页面的筛选）；
 //  - 关联到已不存在 space 的事项单独成组，不会被悄悄丢掉。
 //
 // 关联模型（用户 2026-11-19 定）：一条事项要么关联 space（可多个），要么关联
@@ -17,20 +18,9 @@
 // 显示」——两个视图本来就是同一批事的两种看法，Agent 栏按「谁在做」、侧栏按
 // 「在哪个 space」。deriveAgents 与 deriveSidebar 各自独立地收它，互不裁剪。
 
-import { CLOSED_STATUSES, sortItems } from "./core.js";
-
-function bucket() {
-  return { open: [], closed: [] };
-}
-
-function push(b, it) {
-  if (CLOSED_STATUSES.includes(it.status)) b.closed.push(it);
-  else b.open.push(it);
-}
-
-function finish(b) {
-  return { open: sortItems(b.open), closed: sortItems(b.closed) };
-}
+// 「哪些算已完成 / 哪些进开放行」的口径只有一份：mod/completed-view.js。
+// 本文件是它的同目录副本（由 scripts/sync-core.sh 生成），不能手写第二套。
+import { pushOpen, finishOpen } from "./completed-view.js";
 
 /**
  * 这条事项在侧栏里显示在哪些 space 组下（只看当前存在的 space）。
@@ -102,45 +92,40 @@ export function isDropBackToSelf(drag, it, spaceId) {
 /**
  * @param {{items?: Array}} state 账本
  * @param {Array<{id: string}>} knownSpaces Herdr 当前的 space 列表（顺序即显示顺序）
- * @returns {{
- *   unlinked: {open: Array, closed: Array},
- *   orphans: {open: Array, closed: Array},
- *   spaces: Array<{id: string, open: Array, closed: Array}>,
- * }}
+ * @returns {{ unlinked: Array, orphans: Array, spaces: Array<{id: string, items: Array}> }}
  */
 export function deriveSidebar(state, knownSpaces) {
   const items = Array.isArray(state?.items) ? state.items : [];
   const known = Array.isArray(knownSpaces) ? knownSpaces : [];
 
-  const unlinked = bucket();
-  const orphans = bucket();
-  const byId = new Map(known.map((s) => [s.id, bucket()]));
+  const unlinked = [];
+  const orphans = [];
+  const byId = new Map(known.map((s) => [s.id, []]));
   const knownIds = new Set(byId.keys());
 
   for (const it of items) {
-    if (it.archived != null) continue;
     const place = placeOf(it, knownIds);
     if (place.at) {
       for (const sid of place.at) {
         const b = byId.get(sid);
-        if (b) push(b, it);
+        if (b) pushOpen(b, it);
       }
     } else if (place.unlinked) {
-      push(unlinked, it);
+      pushOpen(unlinked, it);
     } else if (place.dangling) {
-      push(orphans, it);
+      pushOpen(orphans, it);
     }
   }
 
   return {
-    unlinked: finish(unlinked),
-    orphans: finish(orphans),
-    spaces: known.map((s) => ({ id: s.id, ...finish(byId.get(s.id)) })),
+    unlinked: finishOpen(unlinked),
+    orphans: finishOpen(orphans),
+    spaces: known.map((s) => ({ id: s.id, items: finishOpen(byId.get(s.id)) })),
   };
 }
 
 /**
- * 每个 agent 地址 → 关联到它的待办。Agents 栏据此在每个 agent 行下画待办。
+ * 每个 agent 地址 → 关联到它的开放待办。Agents 栏据此在每个 agent 行下画待办。
  *
  * 只收**活着**的 agent：agent 关掉后那个地址在 `agents()` 里不存在，Agents 栏
  * 没有行可挂，它的待办由侧栏按 agent.space 显示（见 deriveSidebar）。
@@ -151,14 +136,14 @@ export function deriveAgents(state, knownAgents) {
   const items = Array.isArray(state?.items) ? state.items : [];
   const out = new Map();
   for (const a of Array.isArray(knownAgents) ? knownAgents : []) {
-    if (a && typeof a.address === "string") out.set(a.address, bucket());
+    if (a && typeof a.address === "string") out.set(a.address, []);
   }
   for (const it of items) {
-    if (it.archived != null || !it.agent) continue;
+    if (!it.agent) continue;
     const b = out.get(it.agent.address);
-    if (b) push(b, it);
+    if (b) pushOpen(b, it);
   }
   const done = new Map();
-  for (const [addr, b] of out) done.set(addr, finish(b));
+  for (const [addr, b] of out) done.set(addr, finishOpen(b));
   return done;
 }

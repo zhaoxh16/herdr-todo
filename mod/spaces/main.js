@@ -645,7 +645,6 @@ export default class Spaces extends View {
 // =====================================================================
 
 const STATUS_GLYPH = { todo: "○", doing: "◐", blocked: "●", done: "✓", cancelled: "✕" };
-const STATUS_LABEL = { todo: "待办", doing: "进行中", blocked: "阻塞", done: "完成", cancelled: "取消" };
 
 function relTime(ms) {
   if (!ms) return "";
@@ -703,8 +702,7 @@ SpacesTodo.init = function todoInit(p, cx) {
   // 指针此刻悬在哪个投放目标上（space id、或 "unlinked"）。
   // 不能复用 todoHover：那个还决定 ＋ 显不显示，拖拽时把它顶出来会闪。
   this.todoDropAt = null;
-  // 展开过「已完成 N」的 group key。默认收起：做完的事不该常驻侧栏。
-  this.todoExpanded = new Set();
+  // 已完成不再在侧栏展开：全库已完成由顶部「已完成」入口打开单独页面。
   // 手上拿着哪一条待办：{ id, from, at }。按下即设置，松手清掉。
   // 不记「是否移动过」——宿主不提供按键状态，那种判定会留下无法清除的残留
   // （见 todoRow 的注释）。
@@ -903,47 +901,13 @@ SpacesTodo.todoRow = function todoRow(it, t, src, indent) {
 };
 
 /**
- * 一组的待办子行：开放项逐条 + 末尾「已完成 N」（可展开）。没有开放也没有已完成时返回 []。
+ * 一组的开放待办子行。已完成不在这里：全库已完成由顶部「已完成」入口打开的
+ * 单独页面列出（见 grouped 包装），侧栏不随完成量变长。
  *
  * `src` 见 todoRow：`{ kind, key, spaces }`。
  */
-SpacesTodo.todoLines = function todoLines(bucket, t, src) {
-  if (!bucket || (!bucket.open.length && !bucket.closed.length)) return [];
-  const key = src.key;
-  const out = bucket.open.map((it) => this.todoRow(it, t, src, 30));
-  if (bucket.closed.length) {
-    const open = this.todoExpanded.has(key);
-    out.push(
-      h_flex()
-        .id(`todo-done-${key}`)
-        .h(18)
-        .pl(30 + 12)
-        .pr(6)
-        .items_center()
-        .rounded(4)
-        .hover((s) => s.bg(t.hover))
-        .on_click((_e, cx) => {
-          if (open) this.todoExpanded.delete(key);
-          else this.todoExpanded.add(key);
-          cx.notify();
-        })
-        .child(div().text_size(10).text_color(t.dim).child(`${open ? "▾" : "▸"} 已完成 ${bucket.closed.length}`)),
-    );
-    if (open) {
-      for (const it of bucket.closed) {
-        out.push(
-          this.todoRow(it, t, src, 30 + 12).child(
-            div()
-              .flex_none()
-              .text_size(9)
-              .text_color(it.status === "done" ? t.done : t.dim)
-              .child(STATUS_LABEL[it.status] ?? ""),
-          ),
-        );
-      }
-    }
-  }
-  return out;
+SpacesTodo.todoLines = function todoLines(items, t, src) {
+  return Array.isArray(items) ? items.map((it) => this.todoRow(it, t, src, 30)) : [];
 };
 
 /**
@@ -1039,9 +1003,9 @@ SpacesTodo.row = function todoRowWrap(r, t) {
     // 浮上去会盖掉一半；作为 flex 兄弟，行自己会收窄让位。
     .when(hovered, (e) => e.child(this.todoAddButton(r.w.id, t)));
 
-  const bucket = groups.spaces.find((g) => g.id === r.w.id) ?? { open: [], closed: [] };
+  const bucket = groups.spaces.find((g) => g.id === r.w.id);
   const src = { kind: "space", key: r.w.id, spaces: [r.w.id] };
-  const lines = this.todoLines({ open: bucket.open, closed: bucket.closed }, t, src);
+  const lines = this.todoLines(bucket?.items, t, src);
   if (!lines.length) return row;
   return v_flex().children([row, v_flex().pb(2).children(lines)]);
 };
@@ -1184,6 +1148,33 @@ SpacesTodo.grouped = function todoGroupedWrap(t, collapsed) {
   const groups = this.todoGroups?.();
   if (!groups || collapsed || narrow()) return items;
 
+  // 「已完成」与「未关联」是同一级别的顶部入口：不按 space / agent 分组、不显示
+  // 数量（已完成的会一直变多，数字本身和按组堆目录一样会膨胀）。点它才打开单独
+  // 页面读账本，侧栏始终只画开放项。
+  const completedHead = [
+    h_flex()
+      .id("todo-completed-head")
+      .h(22)
+      .px(8)
+      .gap(6)
+      .items_center()
+      .text_size(10)
+      .text_color(t.dim)
+      .rounded(4)
+      .hover((s) => s.bg(t.hover))
+      .on_click(() => {
+        openOverlay({
+          mod: "herdr-todo",
+          kind: "window",
+          key: "herdr-todo-completed",
+          width: 560,
+          height: 620,
+          props: { completed: true },
+        });
+      })
+      .child(div().flex_1().truncate().child("已完成")),
+  ];
+
   // 顶部先答「还没归到任何 space 的事」：这类事项最容易被忘掉。
   //
   // 这个标题同时是「挪到未关联」的投放目标：把一个已关联的事项拖到这里松手，
@@ -1219,7 +1210,7 @@ SpacesTodo.grouped = function todoGroupedWrap(t, collapsed) {
 
   // 「space 已不存在」紧随「未关联」之后、第一个 space 之前：它同样是「这些事
   // 还没落到任何一个当前在用的 space 上」，和未关联一起放在顶部才看得见。
-  const orphanHead = groups.orphans.open.length || groups.orphans.closed.length
+  const orphanHead = groups.orphans.length
     ? [
         h_flex()
           .id("todo-orphan-head")
@@ -1251,11 +1242,11 @@ SpacesTodo.grouped = function todoGroupedWrap(t, collapsed) {
   }
 
   // 上游用 this.activeAt 告诉 render()「活动 space 是第几个直接子元素」，
-  // 由它 scroll_to_item 滚进视野。这里在前面插了 errorLine + head + orphanHead
-  // 三段，下标整体后移；不补偿就会滚到别的行（顶部待办越多偏得越远）。
+  // 由它 scroll_to_item 滚进视野。这里在前面插了 errorLine + completedHead +
+  // head + orphanHead 四段，下标整体后移；不补偿就会滚到别的行（顶部待办越多偏得越远）。
   // 注意：上游每行一个元素，本包装的 space 行仍是一个元素（待办子行包在
   // 同一个 v_flex 里），所以只有前置插入需要补偿，行内追加不影响计数。
-  const pre = [...errorLine, ...head, ...orphanHead];
+  const pre = [...errorLine, ...completedHead, ...head, ...orphanHead];
   if (this.activeAt >= 0) this.activeAt += pre.length;
 
   return [...pre, ...items];
