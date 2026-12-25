@@ -52,8 +52,9 @@ MOD_MANIFEST='
 herdr-todo|.|main.js store.js core.js completed-view.js mod.json todo.svg|详情窗、快速记录窗与已完成页
 spaces-todo|spaces|main.js mod.json store.js core.js todo-view.js completed-view.js todo-drag.js jsconfig.json|左侧侧栏里的待办行
 agents-todo|agents|main.js mod.json store.js core.js todo-view.js completed-view.js todo-drag.js jsconfig.json|Agents 栏里每个 agent 的待办行
-tabs-todo|tabs|main.js mod.json codebuddy.js jsconfig.json|标签栏里的编辑器按钮
+tabs-todo|tabs|main.js mod.json codebuddy.js jsconfig.json|标签栏里的编辑器与翻译按钮
 menu-todo|menu|main.js mod.json codebuddy.js jsconfig.json|space 右键菜单
+translate-todo|translate|main.js core.js mod.json translate.svg|右侧 Translate 译文侧栏
 '
 
 # 按清单逐行回调：fn <安装目录名> <源目录> <文件（空格分隔）> <说明>
@@ -70,7 +71,9 @@ EOF
 # 文件缺失是安装环境问题，不是「装到一半失败」——等步骤 4 才发现时，CLI 和
 # mod 目录已经被改过，用户拿到的是半装状态。
 [ -f "$ROOT/src/core.js" ] || die "找不到 $ROOT/src/core.js，请在仓库目录内运行"
+[ -f "$ROOT/src/translate.js" ] || die "找不到 $ROOT/src/translate.js"
 [ -f "$ROOT/bin/herdr-todo" ] || die "找不到 $ROOT/bin/herdr-todo"
+[ -f "$ROOT/bin/herdr-translate" ] || die "找不到 $ROOT/bin/herdr-translate"
 [ -f "$ROOT/scripts/install-layout.py" ] || die "缺少 $ROOT/scripts/install-layout.py"
 [ -f "$ROOT/scripts/install-keys.py" ] || die "缺少 $ROOT/scripts/install-keys.py"
 # 上面这份清单里的每个文件都得先在仓库里存在。与拷贝共用 MOD_MANIFEST，不维护第二份。
@@ -134,46 +137,51 @@ sh "$ROOT/scripts/sync-core.sh"
 
 say "2/5 安装命令行工具到 $BIN_DIR"
 mkdir -p "$BIN_DIR"
-TARGET="$BIN_DIR/herdr-todo"
-# 目标是真实目录时写入会落到目录里面，脚本却打印成功。
-[ -d "$TARGET" ] && [ ! -L "$TARGET" ] && die "$TARGET 是个目录，请先移开"
-if [ -e "$TARGET" ] && [ ! -L "$TARGET" ]; then
-  backup "$TARGET"
-fi
-chmod +x "$ROOT/bin/herdr-todo"
+chmod +x "$ROOT/bin/herdr-todo" "$ROOT/bin/herdr-translate"
 # 不能把仓库里的 JS 入口直接链接出去：App 的 mod exec 只带
 # /usr/bin:/bin:/usr/sbin:/sbin（见 mod/codebuddy.js），登录 shell 的 node 不在其中，
 # `#!/usr/bin/env node` 会以 exit 127 失败，面板每 10 秒的 pull 于是显示「数据库不可达」。
 # 装出去的是一份 /bin/sh 启动器，把安装时找到的 node 绝对路径写进去；仓库里的
-# bin/herdr-todo 仍是 node 脚本，测试照旧用 node 直接跑它。
+# bin/herdr-todo 与 bin/herdr-translate 仍是 node 脚本，测试照旧用 node 直接跑它们。
 NODE_BIN=$(command -v node) || die "找不到 node（>=18）"
 # 路径里可能有单引号（例如 home 目录名），写进启动器前先按 sh 规则包起来。
 shquote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
-LAUNCHER="$TARGET.tmp.$$"
-{
-  printf '%s\n' \
-    '#!/bin/sh' \
-    '# 由 install.sh 生成；重跑安装会覆盖。' \
-    "NODE=$(shquote "$NODE_BIN")" \
-    "ENTRY=$(shquote "$ROOT/bin/herdr-todo")" \
-    'if [ ! -x "$NODE" ]; then' \
-    '  NODE=' \
-    '  for n in "$HOME"/.nvm/versions/node/*/bin/node /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do' \
-    '    if [ -x "$n" ]; then NODE=$n; break; fi' \
-    '  done' \
-    'fi' \
-    'if [ -z "$NODE" ]; then' \
-    '  NODE=$(command -v node || true)' \
-    'fi' \
-    'if [ -z "$NODE" ]; then' \
-    '  echo "herdr-todo: 找不到 node（>=18），请重新运行 install.sh" >&2' \
-    '  exit 127' \
-    'fi' \
-    'exec "$NODE" "$ENTRY" "$@"'
-} > "$LAUNCHER" || die "写启动器 $LAUNCHER 失败"
-chmod +x "$LAUNCHER"
-mv -f "$LAUNCHER" "$TARGET" || die "安装启动器 $TARGET 失败"
-say "    $TARGET -> $NODE_BIN $ROOT/bin/herdr-todo"
+install_launcher() {
+  _l_name=$1 _l_entry=$2
+  _l_target="$BIN_DIR/$_l_name"
+  [ -d "$_l_target" ] && [ ! -L "$_l_target" ] && die "$_l_target 是个目录，请先移开"
+  if [ -e "$_l_target" ] && [ ! -L "$_l_target" ]; then
+    backup "$_l_target"
+  fi
+  _l_tmp="$_l_target.tmp.$$"
+  {
+    printf '%s\n' \
+      '#!/bin/sh' \
+      '# 由 install.sh 生成；重跑安装会覆盖。' \
+      "NODE=$(shquote "$NODE_BIN")" \
+      "ENTRY=$(shquote "$_l_entry")" \
+      'if [ ! -x "$NODE" ]; then' \
+      '  NODE=' \
+      '  for n in "$HOME"/.nvm/versions/node/*/bin/node /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do' \
+      '    if [ -x "$n" ]; then NODE=$n; break; fi' \
+      '  done' \
+      'fi' \
+      'if [ -z "$NODE" ]; then' \
+      '  NODE=$(command -v node || true)' \
+      'fi' \
+      'if [ -z "$NODE" ]; then' \
+      "  echo \"${_l_name}: 找不到 node（>=18），请重新运行 install.sh\" >&2" \
+      '  exit 127' \
+      'fi' \
+      'exec "$NODE" "$ENTRY" "$@"'
+  } > "$_l_tmp" || die "写启动器 $_l_tmp 失败"
+  chmod +x "$_l_tmp"
+  mv -f "$_l_tmp" "$_l_target" || die "安装启动器 $_l_target 失败"
+  say "    $_l_target -> $NODE_BIN $_l_entry"
+}
+install_launcher "herdr-todo" "$ROOT/bin/herdr-todo"
+install_launcher "herdr-translate" "$ROOT/bin/herdr-translate"
+unset -f install_launcher
 
 say "3/5 安装 mod 到 $APP_HOME/mods"
 # 每个 mod 都先在暂存目录里装完整，再用一次 rename 换上去。
@@ -237,7 +245,7 @@ HERDR_APP_HOME="$APP_HOME" python3 "$ROOT/scripts/install-layout.py" || die "布
 # 更早的安装脚本把旧 mod 的备份直接放在 mods/ 里（`tabs-todo.bak-<戳>`）。
 # mods/ 下每个文件夹都会被当作 mod 加载，这些备份同样要挪走。
 # 只认本项目的名字前缀，不碰用户自己的 mod。
-for _old in "$APP_HOME/mods"/tabs-todo.bak-* "$APP_HOME/mods"/menu-todo.bak-* "$APP_HOME/mods"/herdr-todo.bak-* "$APP_HOME/mods"/spaces-todo.bak-* "$APP_HOME/mods"/agents-todo.bak-*; do
+for _old in "$APP_HOME/mods"/tabs-todo.bak-* "$APP_HOME/mods"/menu-todo.bak-* "$APP_HOME/mods"/herdr-todo.bak-* "$APP_HOME/mods"/spaces-todo.bak-* "$APP_HOME/mods"/agents-todo.bak-* "$APP_HOME/mods"/translate-todo.bak-*; do
   [ -e "$_old" ] || continue
   BACKUP_DIR="$APP_HOME/backups"
   mkdir -p "$BACKUP_DIR" || die "创建 $BACKUP_DIR 失败"
@@ -268,6 +276,7 @@ say "  herdr-app check $APP_HOME/mods/spaces-todo    # 校验侧栏待办能加�
 say "  herdr-app check $APP_HOME/mods/agents-todo    # 校验 Agents 栏待办能加载"
 say "  herdr-app check $APP_HOME/mods/tabs-todo      # 校验标签栏编辑器按钮能加载"
 say "  herdr-app check $APP_HOME/mods/menu-todo      # 校验 space 右键菜单能加载"
+say "  herdr-app check $APP_HOME/mods/translate-todo # 校验 Translate 译文侧栏能加载"
 say "  herdr-app do layout.switch --name herdr-todo   # 切到带待办面板的布局"
 say ""
 say "还要连上数据库，面板才有数据（读 README「接入一 / 接入二」）："

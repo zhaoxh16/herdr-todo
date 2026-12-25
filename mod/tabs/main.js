@@ -199,10 +199,42 @@ function editorButton(t, { id, name, ready, title, onOpen }) {
     .child(name);
 }
 
+// 右侧 Translate 面板的切换按钮。只在布局里真的装了 translate 块时显示。
+function translatePanelButton(t, panel, body) {
+  const on = panel && !panel.hidden && body?.active === "translate";
+  return h_flex()
+    .id("panel-translate")
+    .h(26)
+    .px(8)
+    .gap(5)
+    .flex_none()
+    .items_center()
+    .rounded(6)
+    .text_size(12)
+    .bg(on ? t.selected : t.chrome)
+    .text_color(on ? t.foreground : t.muted)
+    .hover((s) => s.bg(t.hover))
+    .tooltip("打开 / 关闭 Translate 译文侧栏")
+    .on_mouse_down("left", (_e, cx2) => cx2.stop_propagation())
+    .on_click(() => {
+      if (on) run("layout.hide", { id: "panel" });
+      else {
+        run("layout.select", { stack: "panel-body", child: "translate" });
+        run("layout.show", { id: "panel" });
+      }
+    })
+    .child(svg("mods/translate-todo/translate.svg").size(14))
+    .child("Translate");
+}
+
 const upstreamRender = Tabs.prototype.render;
 Tabs.prototype.render = function editorsRender(cx) {
   const body = upstreamRender.call(this, cx);
   const t = theme();
+  const root = layout();
+  const panel = find(root, "panel");
+  const panelBody = find(root, "panel-body");
+  const hasTranslate = Boolean(find(panelBody, "translate"));
   const space = spaces().find((s) => s.active);
   const path = spacePath(space, panes());
   // 没有目录时不发请求，但按钮仍然在。判据必须是 `null/undefined`，不能用
@@ -212,6 +244,7 @@ Tabs.prototype.render = function editorsRender(cx) {
   const title = ready ? `${space?.machine ? `${space.machine}:` : ""}${path || "~"}` : "这个 space 还没有可打开的目录";
   const open = (editor) => openInEditor(this, editor, { space, path, panes: panes() });
   return body
+    .when(hasTranslate, (el) => el.child(translatePanelButton(t, panel, panelBody)))
     .child(editorButton(t, { id: "codebuddy-open", name: "CodeBuddy", ready, title, onOpen: () => open("codebuddy") }))
     .child(editorButton(t, { id: "cursor-open", name: "Cursor", ready, title, onOpen: () => open("cursor") }));
 };

@@ -661,6 +661,183 @@ export const ScrollHandle = { new: () => ({ scroll_to_item() {}, track_scroll() 
   return { labels: globalThis.__seen };
 }
 
+// ---------------- translate-todo 与 tabs-todo 的 Translate 按钮 ----------------
+
+test("tabs-todo：布局里有 translate 块时渲染 Translate 按钮并能打开面板", async () => {
+  const tmpDir = await fs.mkdtemp(path.join("/tmp", "tr-tabs-"));
+  const srcMod = path.join(ROOT, "mod", "tabs");
+  await fs.cp(srcMod, tmpDir, { recursive: true });
+  const gpkPath = path.join(tmpDir, "gpk.mjs");
+  const basePath = path.join(tmpDir, "base.mjs");
+  const herdrPath = path.join(tmpDir, "herdr.mjs");
+  await fs.writeFile(
+    gpkPath,
+    RECORD_KIT.replace(
+      'if (k === "then") return undefined;',
+      'if (k === "then") return undefined;\n    if (k === "when") return (c, fn) => (c ? fn(el) : el);',
+    ),
+  );
+  await fs.writeFile(
+    basePath,
+    RECORD_BASE.replace(
+      'if (k === "then") return undefined;',
+      'if (k === "then") return undefined;\n    if (k === "when") return (c, fn) => (c ? fn(el) : el);',
+    ),
+  );
+  await fs.writeFile(
+    herdrPath,
+    `${HERDR_STUB.replace(
+      'export const layout = () => ({ children: [] });',
+      'export const layout = () => ({ id: "root", children: [{ id: "panel", hidden: true, children: [{ id: "panel-body", active: "files", children: [{ id: "files" }, { id: "translate" }] }] }] });',
+    )}`,
+  );
+  for (const name of ["main.js", "codebuddy.js"]) {
+    const filePath = path.join(tmpDir, name);
+    const src = (await fs.readFile(filePath, "utf8"))
+      .replaceAll('"gpui-kit"', JSON.stringify(gpkPath))
+      .replaceAll('"gpui-base"', JSON.stringify(basePath))
+      .replaceAll('"herdr"', JSON.stringify(herdrPath));
+    await fs.writeFile(filePath, src);
+  }
+  const s = (globalThis.__hr = {
+    spaces: [{ id: "s1", active: true, machine: null, folder: "/repo", tabs: [{ id: "tb", name: "1", active: true }] }],
+    panes: [],
+    runs: [],
+  });
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  const trTabs = await import(`${path.join(tmpDir, "main.js")}?v=${Math.random()}`);
+  globalThis.__clicks = [];
+  globalThis.__cur = null;
+  const Cls = trTabs.default;
+  const inst = Object.create(Cls.prototype);
+  try { Cls.prototype.init.call(inst, {}, fakeCx()); } catch {}
+  Cls.prototype.render.call(inst, fakeCx());
+  const hit = globalThis.__clicks.find(([k, , el]) => k === "on_click" && el === "panel-translate");
+  assert.ok(hit, "应渲染 panel-translate 按钮");
+  hit[1]();
+  assert.deepEqual(
+    s.runs.slice(-2),
+    [
+      ["layout.select", { stack: "panel-body", child: "translate" }],
+      ["layout.show", { id: "panel" }],
+    ],
+    "点击 Translate 按钮应选中 translate 栈并展开 panel",
+  );
+  await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
+test("translate-todo：能翻译聚焦终端并命中 (address, turn, lang, lines) 缓存", async () => {
+  const tmpDir = await fs.mkdtemp(path.join("/tmp", "tr-mod-"));
+  await fs.cp(path.join(ROOT, "mod", "translate"), tmpDir, { recursive: true });
+  const gpkPath = path.join(tmpDir, "gpk.mjs");
+  const basePath = path.join(tmpDir, "base.mjs");
+  const herdrPath = path.join(tmpDir, "herdr.mjs");
+  await fs.writeFile(
+    gpkPath,
+    RECORD_KIT.replace(
+      'if (k === "then") return undefined;',
+      'if (k === "then") return undefined;\n    if (k === "when") return (c, fn) => (c ? fn(el) : el);',
+    ),
+  );
+  await fs.writeFile(
+    basePath,
+    `${RECORD_BASE.replace(
+      'if (k === "then") return undefined;',
+      'if (k === "then") return undefined;\n    if (k === "when") return (c, fn) => (c ? fn(el) : el);',
+    )}\nexport const TextView = { markdown: () => el, html: () => el };`,
+  );
+  await fs.writeFile(
+    herdrPath,
+    `${HERDR_STUB
+      .replace("export const focused = () => null;", "export const focused = () => ({ terminal: 't18', pane: 'p1' });")
+      .replace(
+        'export const hc = async () => ({ code: 0, stdout: "", stderr: "" });',
+        'export const hc = async (args) => { s.hcs = s.hcs ?? []; s.hcs.push(args); return { code: 0, stdout: JSON.stringify({ turn: 10, status: { state: "done" } }), stderr: "" }; };',
+      )
+      .replace(
+        'export const exec = async (cmd, args, opts) => { s.execs.push([cmd, args, opts]); return { code: 0, stdout: "", stderr: "" }; };',
+        `export const exec = async (cmd, args, opts) => {
+          s.execs.push([cmd, args, opts]);
+          if (args[0] === "status") return { code: 0, stdout: JSON.stringify({ ok: true, configured: true, provider: "gemini", model: "gemini-2.5-flash" }), stderr: "" };
+          return {
+            code: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              source: { kind: "terminal", address: "t18", agent: "claude-code", status: "done", turn: 10, how: "history", complete: true, lines: 300 },
+              targetLang: "zh-CN",
+              provider: "gemini",
+              model: "gemini-2.5-flash",
+              translation: "这是中文译文",
+              elapsedMs: 1200,
+            }),
+            stderr: "",
+          };
+        };`,
+      )}`,
+  );
+  const mainPath = path.join(tmpDir, "main.js");
+  const mainSrc = (await fs.readFile(mainPath, "utf8"))
+    .replaceAll('"gpui-kit"', JSON.stringify(gpkPath))
+    .replaceAll('"gpui-base"', JSON.stringify(basePath))
+    .replaceAll('"herdr"', JSON.stringify(herdrPath));
+  await fs.writeFile(mainPath, mainSrc);
+
+  const s = (globalThis.__hr = {
+    agents: [{ address: "t18", app: "claude-code", status: "done" }],
+    terminals: [{ address: "t18", turn: 10, status: "done" }],
+    execs: [],
+  });
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  const mod = await import(`${mainPath}?v=${Math.random()}`);
+  const Cls = mod.default;
+  const inst = Object.create(Cls.prototype);
+  Cls.prototype.init.call(inst, {}, fakeCx());
+  await settle();
+
+  // 第一次翻译调用 CLI。
+  Cls.prototype.translateTerminal.call(inst, { force: false }, fakeCx());
+  await settle();
+  const translateCalls1 = s.execs.filter(([, a]) => a[0] === "translate");
+  assert.equal(translateCalls1.length, 1);
+  assert.equal(inst.result.translation, "这是中文译文");
+  assert.equal(inst.fromCache, false);
+
+  // 同一终端同一 turn 再点一次，应命中缓存不再调用 CLI。
+  Cls.prototype.translateTerminal.call(inst, { force: false }, fakeCx());
+  await settle();
+  const translateCalls2 = s.execs.filter(([, a]) => a[0] === "translate");
+  assert.equal(translateCalls2.length, 1, "同 turn 应复用缓存");
+  assert.equal(inst.fromCache, true);
+
+  // 渲染一次并点击按钮，断言不会复用失效的 render(cx) 去 spawn（回归：一直卡在「正在读取并翻译…」）。
+  globalThis.__clicks = [];
+  const staleRenderCx = {
+    ...fakeCx(),
+    spawn() { throw new Error("stale context: render cx used after return"); },
+  };
+  Cls.prototype.render.call(inst, staleRenderCx);
+  const runHit = globalThis.__clicks.find(([k, , el]) => k === "on_click" && el === "tr-run-latest");
+  assert.ok(runHit, "应渲染 tr-run-latest 按钮");
+  // 切到强制刷新按钮（让 spawn 一定被调用），并验证它不走 staleRenderCx.spawn。
+  const forceHit = globalThis.__clicks.find(([k, , el]) => k === "on_click" && el === "tr-force-refresh");
+  assert.ok(forceHit, "已有同终端译文时应渲染 tr-force-refresh 按钮");
+  forceHit[1]({}, staleRenderCx);
+  await settle();
+  assert.equal(inst.loading, false, "强制刷新后不应卡在 loading");
+  assert.equal(inst.fromCache, false, "强制刷新应绕过缓存");
+  assert.equal(s.execs.filter(([, a]) => a[0] === "translate").length, 2, "强制刷新应真的再次调用 CLI");
+
+  // 渲染 loading 态时应提供「取消」按钮。
+  inst.loading = true;
+  globalThis.__clicks = [];
+  Cls.prototype.render.call(inst, staleRenderCx);
+  assert.ok(
+    globalThis.__clicks.some(([k, , el]) => k === "on_click" && el === "tr-cancel"),
+    "loading 态应提供取消按钮",
+  );
+  await fs.rm(tmpDir, { recursive: true, force: true });
+});
+
 // ---------------- herdr-todo（详情窗）：点标题改名 ----------------
 //
 // 这里断言的是用户能看见、能触发的三件事：

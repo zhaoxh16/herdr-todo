@@ -21,6 +21,7 @@ DST = os.path.join(APP_HOME, "layouts", "herdr-todo.json")
 MOD = "spaces-todo"
 AGENTS_MOD = "agents-todo"
 TABS_MOD = "tabs-todo"
+TRANSLATE_MOD = "translate-todo"
 
 
 def find(node, node_id):
@@ -63,6 +64,18 @@ def main():
     agents_block = find(layout, "agents")
     if agents_block is not None:
         agents_block.setdefault("content", {})["mod"] = AGENTS_MOD
+
+    # 右侧面板 stack 里加入 Translate 译文侧栏块（默认仍保持 panel.hidden=true）。
+    panel_body = find(layout, "panel-body")
+    if panel_body is not None and isinstance(panel_body.get("children"), list):
+        if find(panel_body, "translate") is None:
+            panel_body["children"].append({
+                "id": "translate",
+                "type": "block",
+                "content": {"mod": TRANSLATE_MOD},
+            })
+    else:
+        print("提示：布局里没有 panel-body 栈，Translate 侧栏未加入")
 
     # App 自带 main 没有 title；给这份独立的布局一个可辨识的名字。
     layout["id"] = "herdr-todo-root"
